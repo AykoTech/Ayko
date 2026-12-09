@@ -1,6 +1,6 @@
 {
   "version": "0.0.01",
-  "ui_mode": "dashboard",
+  "ui_mode": "notch",
   "voice": {
     "engine": "pyttsx3",
     "rate": 1,

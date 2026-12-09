@@ -74,10 +74,10 @@ def build_core(config: Config) -> AYKOCore:
 
 def build_window(core: AYKOCore, config: Config):
     """Sceglie la UI da config ui_mode: 'notch' o 'dashboard' (default)."""
-    mode = str(config.get_nested("ui_mode", default="dashboard")).strip().lower()
+    mode = str(config.get_nested("ui_mode", default="notch")).strip().lower()
     if mode not in UI_MODES:
-        logger.warning(f"ui_mode '{mode}' non valido, uso 'dashboard'")
-        mode = "dashboard"
+        logger.warning(f"ui_mode '{mode}' non valido, uso 'notch'")
+        mode = "notch"
     logger.info(f"UI mode: {mode}")
     return AykoNotch(core) if mode == "notch" else AYKOApp(core)
 
