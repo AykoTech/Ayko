@@ -20,10 +20,13 @@ try:
     from core.core import AYKOCore
     from utils.config import Config
     from ui.ayko_app import AYKOApp
+    from ui.ayko_notch import AykoNotch
 except ImportError as e:
     print(f"ERROR: {e}")
     print("Run: pip install -r requirements.txt")
     sys.exit(1)
+
+UI_MODES = ("notch", "dashboard")
 
 
 def build_core(config: Config) -> AYKOCore:
@@ -69,6 +72,16 @@ def build_core(config: Config) -> AYKOCore:
     return AYKOCore(llm=llm, tts=tts, audio=audio, memory=memory)
 
 
+def build_window(core: AYKOCore, config: Config):
+    """Sceglie la UI da config ui_mode: 'notch' o 'dashboard' (default)."""
+    mode = str(config.get_nested("ui_mode", default="dashboard")).strip().lower()
+    if mode not in UI_MODES:
+        logger.warning(f"ui_mode '{mode}' non valido, uso 'dashboard'")
+        mode = "dashboard"
+    logger.info(f"UI mode: {mode}")
+    return AykoNotch(core) if mode == "notch" else AYKOApp(core)
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("AYKO")
@@ -76,7 +89,7 @@ def main():
     config = Config()
     core = build_core(config)
 
-    window = AYKOApp(core)
+    window = build_window(core, config)
     window.show()
     sys.exit(app.exec())
 

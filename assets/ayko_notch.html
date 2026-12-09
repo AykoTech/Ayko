@@ -1,0 +1,58 @@
+<!-- Percorso: assets/ayko_notch.html -->
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<title>AYKO Notch</title>
+<style>
+html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;user-select:none}
+#pill{position:absolute;top:6px;left:50%;transform:translateX(-50%);box-sizing:border-box;display:flex;align-items:center;gap:10px;height:40px;min-width:200px;width:max-content;max-width:600px;padding:0 18px;border-radius:999px;background:#05070d;box-shadow:0 0 0 1px rgba(255,255,255,.1);color:#eaf3fb;font-size:13px;cursor:pointer;white-space:nowrap}
+#dot{width:8px;height:8px;border-radius:50%;background:#4d5c72;flex:none}
+#txt{overflow:hidden;text-overflow:ellipsis;max-width:480px}
+#cnt{margin-left:auto;color:#8ea0b8;font-size:11px;font-variant-numeric:tabular-nums}
+#pill[data-state=received] #dot{background:#4fd8ff}
+#pill[data-state=processing] #dot{background:#ffb020}
+#pill[data-state=ok] #dot{background:#34e0a1}
+#pill[data-state=error] #dot{background:#ff5c7a}
+</style>
+</head>
+<body>
+<div id="pill" data-state="idle"><span id="dot"></span><span id="txt">AYKO</span><span id="cnt">0</span></div>
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+<script>
+(function(){
+const pill=document.getElementById('pill'),txt=document.getElementById('txt'),cnt=document.getElementById('cnt');
+let bridge=null,n=0,busy=false,timer=null;
+const set=(s,t)=>{pill.dataset.state=s;if(t!=null)txt.textContent=t;};
+const bump=()=>{cnt.textContent=++n;};
+const idle=ms=>{clearTimeout(timer);timer=setTimeout(()=>{busy=false;set('idle','AYKO');},ms);};
+const parse=p=>{try{return JSON.parse(p);}catch(e){return {};}};
+function report(){
+  if(!bridge) return;
+  const r=pill.getBoundingClientRect();
+  bridge.setInteractiveRect(Math.floor(r.left),Math.floor(r.top),Math.ceil(r.width),Math.ceil(r.height),Math.round(r.height/2));
+}
+new ResizeObserver(report).observe(pill);
+addEventListener('resize',report);
+// TEST: click = comando di prova; tasto destro = chiudi app.
+pill.addEventListener('click',()=>{if(bridge&&!busy) bridge.processTextCommand('what time is it');});
+pill.addEventListener('contextmenu',e=>{e.preventDefault();if(bridge) bridge.quitApp();});
+if(typeof qt==='undefined'||typeof QWebChannel==='undefined'){
+  set('error','bridge assente');
+}else{
+  new QWebChannel(qt.webChannelTransport,ch=>{
+    bridge=ch.objects.aykoBridge;
+    if(!bridge){set('error','bridge non registrato');return;}
+    bridge.commandReceived.connect(p=>{bump();set('received','› '+(parse(p).text||''));});
+    bridge.commandProcessing.connect(()=>{bump();busy=true;set('processing','Elaborazione…');});
+    bridge.commandCompleted.connect(p=>{bump();const r=parse(p);busy=false;set(r.success?'ok':'error',r.result||(r.success?'Fatto.':'Errore'));idle(4000);});
+    bridge.errorOccurred.connect(p=>{bump();busy=false;set('error',parse(p).message||'Errore');idle(4000);});
+    bridge.speaking.connect(()=>bump());
+    set('idle','AYKO');
+    report();
+  });
+}
+})();
+</script>
+</body>
+</html>

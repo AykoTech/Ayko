@@ -1,5 +1,6 @@
 {
   "version": "0.0.01",
+  "ui_mode": "dashboard",
   "voice": {
     "engine": "pyttsx3",
     "rate": 1.0,
