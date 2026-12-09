@@ -29,7 +29,7 @@ setup(
 
         # UI & Desktop
         "PyQt6==6.7.1",
-        "PyQt6-WebEngine==6.7.1",
+        "PyQt6-WebEngine==6.7.0",
 
         # System & Utilities
         "psutil==5.9.8",
