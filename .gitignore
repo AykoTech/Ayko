@@ -1,5 +1,5 @@
 # ===== PYTHON =====
-**pycache**/
+__pycache__/
 *.py[cod]
 *$py.class
 *.so
@@ -7,7 +7,6 @@
 build/
 develop-eggs/
 dist/
-downloads/
 eggs/
 .eggs/
 lib/
@@ -35,7 +34,6 @@ env/
 *.swp
 *.swo
 *~
-.DS_Store
 *.sublime-project
 *.sublime-workspace
 
@@ -65,7 +63,3 @@ Thumbs.db
 *.wav
 *.mp3
 *.flac
-
-# ===== MISC =====
-.git
-.gitignore

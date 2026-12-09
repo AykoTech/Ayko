@@ -36,6 +36,14 @@ setup(
         "pynput==1.7.6",
         "python-dotenv==1.0.0",
         "Pillow==10.1.0",
+
+        # Google Tool (Gmail IMAP + Calendar iCal, nessuna API Google Cloud)
+        "keyring==25.7.0",
+        "icalendar==7.3.2",
+        "recurring-ical-events==3.8.2",
+        "pypdf==6.17.0",
+        "tzlocal==5.4.5",
+        "tzdata==2026.6; sys_platform == 'win32'",
     ],
     extras_require={
         "dev": [

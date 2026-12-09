@@ -1,4 +1,3 @@
-# Percorso: src/core/core.py
 #!/usr/bin/env python3
 """AYKO Core - Orchestrator.
 
@@ -7,14 +6,14 @@ diretto), lo interpreta via LLM, lo instrada al tool corretto, e
 restituisce/pronuncia il risultato. Espone segnali Qt cosi' che
 qualunque UI (widget PyQt oppure bridge JS in QWebEngineView) possa
 collegarsi senza che Core sappia nulla della UI stessa.
-Le dipendenze pesanti (LLM, TTS, Audio) sono iniettate dall'esterno,
-mai costruite qui dentro: chi assembla l'applicazione (es. main.py)
-decide come costruirle. Questo mantiene Core testabile con
-AYKOCore() a zero dipendenze, senza toccare microfono/Ollama/TTS.
+
+Le dipendenze pesanti (LLM, TTS, Audio, Memory) sono iniettate
+dall'esterno, mai costruite qui dentro: chi assembla l'applicazione
+(es. main.py) decide come costruirle. Questo mantiene Core testabile con
+AYKOCore() a zero dipendenze, senza toccare microfono/Ollama/TTS/disco.
 """
 
 import logging
-from copy import deepcopy
 import threading
 from typing import Dict, Optional
 from datetime import datetime, timezone
@@ -33,15 +32,15 @@ class AYKOCore(QObject):
     speaking = pyqtSignal(str)             # testo che sta per essere pronunciato
     error_occurred = pyqtSignal(str)
 
-    def __init__(self, llm=None, tts=None, audio=None, parent=None):
+    def __init__(self, llm=None, tts=None, audio=None, parent=None, memory=None):
         super().__init__(parent)
         self.llm = llm
         self.tts = tts
         self.audio = audio
+        self.memory = memory          # CommandMemory (opzionale): storico comandi
 
         self.state = "idle"           # stato macro (idle/processing/error)
         self.context: Dict = {}       # dati accumulati dai tool, mai stringificati
-        self.memory = None
         self.timeline = []
 
         self.execution_lock = threading.RLock()
@@ -58,11 +57,6 @@ class AYKOCore(QObject):
 
     def _init_components(self):
         try:
-            from .command_memory import CommandMemory
-            self.memory = CommandMemory()
-        except Exception as e:
-            logger.warning(f"Command memory unavailable: {e}")
-        try:
             from .command_parser import CommandParser
             self._parser = CommandParser()
         except Exception as e:
@@ -72,6 +66,11 @@ class AYKOCore(QObject):
             self._executor = ToolExecutor
         except Exception as e:
             logger.warning(f"ToolExecutor unavailable: {e}")
+        # Collega la memoria iniettata al tool "memory"
+        if self.memory is not None and self._executor is not None:
+            memory_tool = self._executor.get_tool("memory")
+            if memory_tool is not None:
+                memory_tool.memory = self.memory
 
     # ---- Controllo microfono (se un AudioInputManager è stato iniettato) ----
 
@@ -131,6 +130,15 @@ class AYKOCore(QObject):
             return str(text) if text else "Fatto."
         return f"Non sono riuscito a completare il comando: {result.get('result', 'errore sconosciuto')}"
 
+    def _record_command(self, text: str, intent: str, success: bool):
+        """Registra il comando nello storico (se iniettato). Non deve mai rompere l'esecuzione."""
+        if self.memory is None:
+            return
+        try:
+            self.memory.add_command(text, intent, success)
+        except Exception as e:
+            logger.warning(f"Command history not updated: {e}")
+
     # ---- Esecuzione comando ----
 
     def execute_command(self, text: str) -> Dict:
@@ -152,72 +160,29 @@ class AYKOCore(QObject):
             try:
                 tl.append(f"[{timestamp}] START: {text[:50]}")
 
-                if self.llm is None:
-                    raise RuntimeError("Motore AI non disponibile. Controlla la configurazione di Ollama.")
-
-                if not self.llm.is_ready:
-                    raise RuntimeError(
-                        getattr(self.llm, "last_error", "") or
-                        "Ollama non pronto. Avvia Ollama e verifica il modello configurato."
-                    )
-
-                intent, args = self.llm.interpret(text)
-                tl.append(f"Intent: {intent}")
+                intent, args = "unknown", {}
+                if self.llm and self.llm.is_ready:
+                    intent, args = self.llm.interpret(text)
+                    tl.append(f"Intent: {intent}")
 
                 tool_name = "unknown"
-                if intent == "unknown":
-                    result = {
-                        "success": False,
-                        "result": "Comando non riconosciuto o non supportato",
-                        "state_updates": None,
-                        "log": "Unknown intent",
-                    }
-                elif self._parser is None:
-                    result = {
-                        "success": False,
-                        "result": "Parser dei comandi non disponibile",
-                        "state_updates": None,
-                        "log": "Command parser unavailable",
-                    }
-                else:
+                if self._parser and intent != "unknown":
                     tool_name, args = self._parser.parse(intent, args)
                     tl.append(f"Tool: {tool_name}")
 
-                    if tool_name == "unknown":
-                        result = {
-                            "success": False,
-                            "result": f"Intento non supportato: {intent}",
-                            "state_updates": None,
-                            "log": f"Unsupported intent: {intent}",
-                        }
-                    elif self._executor is None:
-                        result = {
-                            "success": False,
-                            "result": "Esecutore degli strumenti non disponibile",
-                            "state_updates": None,
-                            "log": "Tool executor unavailable",
-                        }
-                    else:
-                        result = self._executor.execute(
-                            tool_name,
-                            args,
-                            {"context": deepcopy(self.context), "memory": self.memory},
-                        )
-                        if not isinstance(result, dict) or not isinstance(result.get("success"), bool):
-                            result = {
-                                "success": False,
-                                "result": "Risposta non valida dall'esecutore",
-                                "state_updates": None,
-                                "log": "Invalid tool executor result",
-                            }
-                        elif result.get("success") is True and isinstance(result.get("state_updates"), dict):
-                            self.context.update(result["state_updates"])
+                if self._executor and tool_name != "unknown":
+                    result = self._executor.execute(tool_name, args, {"context": self.context})
+                    if result.get("state_updates"):
+                        self.context.update(result["state_updates"])
+                else:
+                    # Nessun tool eseguito: non dichiarare un successo che non c'è stato
+                    result = {"success": False, "result": "Comando non riconosciuto",
+                              "state_updates": None, "log": ""}
 
-                if self.memory is not None:
-                    self.memory.add_command(text, intent, result["success"])
+                self._record_command(text, intent, bool(result.get("success")))
 
                 self.state = "idle" if result.get("success") else "error"
-                tl.append(f"[{timestamp}] END: {'SUCCESS' if result['success'] else 'FAIL'}")
+                tl.append(f"[{timestamp}] END: {'SUCCESS' if result.get('success') else 'FAIL'}")
                 with self._timeline_lock:
                     self.timeline.extend(tl)
 

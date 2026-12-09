@@ -14,6 +14,7 @@ logger = logging.getLogger("AYKO_MAIN")
 try:
     from PyQt6.QtWidgets import QApplication
     from core.audio_input import AudioInputManager
+    from core.command_memory import CommandMemory
     from core.llm_engine import LLMEngine
     from core.tts_engine import TTSEngine
     from core.core import AYKOCore
@@ -34,9 +35,6 @@ def build_core(config: Config) -> AYKOCore:
         llm = LLMEngine(
             model=config.get_nested("ai", "model", default="qwen3:1.7b"),
             host=config.get_nested("ai", "host", default="http://localhost:11434"),
-            timeout=int(config.get_nested("ai", "timeout", default=30)),
-            temperature=float(config.get_nested("ai", "temperature", default=0.1)),
-            max_tokens=int(config.get_nested("ai", "max_tokens", default=256)),
         )
     except Exception as e:
         logger.warning(f"LLM unavailable: {e}")
@@ -60,7 +58,15 @@ def build_core(config: Config) -> AYKOCore:
     except Exception as e:
         logger.warning(f"Audio unavailable: {e}")
 
-    return AYKOCore(llm=llm, tts=tts, audio=audio)
+    # Storico comandi: rispetta privacy.store_commands / privacy.max_history
+    memory = None
+    if config.get_nested("privacy", "store_commands", default=True):
+        try:
+            memory = CommandMemory(max_size=int(config.get_nested("privacy", "max_history", default=50)))
+        except Exception as e:
+            logger.warning(f"Command memory unavailable: {e}")
+
+    return AYKOCore(llm=llm, tts=tts, audio=audio, memory=memory)
 
 
 def main():

@@ -1,6 +1,6 @@
 # AYKO v0.0.01 - Desktop AI Coworker
 # GNU General Public License v3.0
-# Python 3.9+
+# Python 3.10+
 
 # ===== CORE AUDIO/LLM =====
 vosk==0.3.45
@@ -9,14 +9,22 @@ requests==2.31.0
 pyttsx3==2.90
 
 # ===== UI & DESKTOP =====
-PyQt6>=6.7.0
-PyQt6-WebEngine>=6.7.0
+PyQt6==6.7.1
+PyQt6-WebEngine==6.7.1
 
 # ===== SYSTEM & UTILITIES =====
 psutil==5.9.8
 pynput==1.7.6
 python-dotenv==1.0.0
 Pillow==10.1.0
+
+# ===== GOOGLE TOOL (Gmail IMAP + Calendar iCal, nessuna API Google Cloud) =====
+keyring==25.7.0
+icalendar==7.3.2
+recurring-ical-events==3.8.2
+pypdf==6.17.0
+tzlocal==5.4.5
+tzdata==2026.6; sys_platform == "win32"
 
 # ===== DEVELOPMENT & TESTING =====
 pytest==7.4.3
