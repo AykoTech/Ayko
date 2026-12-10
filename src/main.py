@@ -38,6 +38,9 @@ def build_core(config: Config) -> AYKOCore:
         llm = LLMEngine(
             model=config.get_nested("ai", "model", default="qwen3:1.7b"),
             host=config.get_nested("ai", "host", default="http://localhost:11434"),
+            timeout=float(config.get_nested("ai", "timeout", default=10)),
+            max_tokens=int(config.get_nested("ai", "max_tokens", default=256)),
+            temperature=float(config.get_nested("ai", "temperature", default=0.7)),
         )
     except Exception as e:
         logger.warning(f"LLM unavailable: {e}")
@@ -73,7 +76,7 @@ def build_core(config: Config) -> AYKOCore:
 
 
 def build_window(core: AYKOCore, config: Config):
-    """Sceglie la UI da config ui_mode: 'notch' o 'dashboard' (default)."""
+    """Sceglie la UI da config ui_mode: 'notch' o 'dashboard' (default: notch)."""
     mode = str(config.get_nested("ui_mode", default="notch")).strip().lower()
     if mode not in UI_MODES:
         logger.warning(f"ui_mode '{mode}' non valido, uso 'notch'")
@@ -90,6 +93,7 @@ def main():
     core = build_core(config)
 
     window = build_window(core, config)
+    app.aboutToQuit.connect(core.shutdown)
     window.show()
     sys.exit(app.exec())
 

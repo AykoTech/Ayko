@@ -15,16 +15,24 @@ from core.tools import (
 from core.command_memory import CommandMemory
 
 
-def test_open_app_windows_uses_shell_execute_without_a_command_shell():
-    """Opening an app on Windows must not parse the app name as shell code."""
+def test_open_app_windows_passes_the_name_as_a_single_argument():
+    """On Windows the app name is one argv item of `cmd /c start`, never joined into shell text."""
     tool = OpenAppTool()
     tool.system = "Windows"
 
-    with patch("core.tools.os.startfile", create=True) as startfile:
-        result = tool.execute({"app": "calculator & unexpected-command"}, {})
+    with patch("core.tools.subprocess.Popen") as popen:
+        result = tool.execute({"app": "calculator"}, {})
 
-    startfile.assert_called_once_with("calculator & unexpected-command")
+    popen.assert_called_once_with(["cmd", "/c", "start", "", "calculator"])
     assert result["success"] is True
+
+
+def test_open_app_rejects_shell_metacharacters_before_execution():
+    """Names carrying shell syntax never reach the launcher."""
+    assert OpenAppTool().validate_args({"app": "calculator & unexpected-command"}) == (
+        False,
+        "invalid app name",
+    )
 
 
 def test_close_app_reports_system_command_failure():
@@ -39,21 +47,22 @@ def test_close_app_reports_system_command_failure():
         result = tool.execute({"app": "missing.exe"}, {})
 
     assert result["success"] is False
-    assert result["result"] == "Process not found"
+    assert result["result"] == "missing.exe is not running"
 
 
-def test_volume_control_windows_sets_the_requested_level():
-    """Windows volume control must call the native API with the requested level."""
+def test_volume_control_windows_applies_the_requested_level():
+    """Windows volume control resets to zero and raises by level/2 volume-up steps."""
     tool = VolumeControlTool()
     tool.system = "Windows"
 
-    with patch("core.tools.ctypes.windll.winmm.waveOutSetVolume", return_value=0) as setter:
+    with patch("core.tools.subprocess.run", return_value=CompletedProcess([], 0)) as run:
         result = tool.execute({"level": 50}, {})
 
-    _, volume = setter.call_args.args
-    assert volume & 0xFFFF == round(50 * 0xFFFF / 100)
-    assert volume >> 16 == round(50 * 0xFFFF / 100)
+    command = run.call_args.args[0]
+    assert command[0] == "powershell"
+    assert "1..25|" in command[-1]
     assert result["success"] is True
+    assert result["state_updates"] == {"volume": 50}
 
 
 def test_volume_control_rejects_a_non_numeric_level():
@@ -66,10 +75,7 @@ def test_volume_control_rejects_a_non_numeric_level():
 def test_text_tools_reject_missing_non_text_or_blank_input():
     """System and web tools require meaningful text inputs."""
     assert OpenAppTool().validate_args({"app": "  "}) == (False, "app parameter required")
-    assert CloseAppTool().validate_args({"app": ["calculator"]}) == (
-        False,
-        "app parameter required",
-    )
+    assert CloseAppTool().validate_args({"app": ["calculator"]}) == (False, "invalid app name")
     assert WebSearchTool().validate_args({"query": None}) == (
         False,
         "query parameter required",
@@ -83,30 +89,33 @@ def test_web_search_url_encodes_special_characters():
     with patch("core.tools.webbrowser.open", return_value=True) as open_browser:
         result = tool.execute({"query": "c++ & python"}, {})
 
-    open_browser.assert_called_once_with("https://google.com/search?q=c%2B%2B+%26+python")
+    open_browser.assert_called_once_with("https://www.google.com/search?q=c%2B%2B+%26+python")
     assert result["success"] is True
 
 
 def test_open_url_allows_only_web_schemes():
-    """The browser tool only accepts HTTP(S) URLs."""
+    """The browser tool refuses every non-HTTP(S) scheme before opening anything."""
     tool = OpenUrlTool()
 
-    assert tool.validate_args({"url": "https://example.com"}) == (True, "")
-    assert tool.validate_args({"url": "file:///sensitive.txt"}) == (
-        False,
-        "url must use http or https",
-    )
+    with patch("core.tools.webbrowser.open", return_value=True) as open_browser:
+        accepted = tool.execute({"url": "https://example.com"}, {})
+        rejected = tool.execute({"url": "file:///sensitive.txt"}, {})
+
+    open_browser.assert_called_once_with("https://example.com")
+    assert accepted["success"] is True
+    assert rejected["success"] is False
+    assert rejected["result"] == "Only http/https URLs are allowed"
 
 
-def test_memory_tool_reads_the_memory_provided_by_the_core(tmp_path):
-    """The memory tool reports statistics from the memory instance in its state."""
+def test_memory_tool_reads_the_memory_assigned_by_the_core(tmp_path):
+    """The memory tool reports statistics from the memory instance the core assigns to it."""
     memory = CommandMemory(config_path=tmp_path / "history.json")
     memory.add_command("open calculator", "open_app", True)
     memory.add_command("open browser", "open_app", False)
 
-    result = MemoryTool().execute(
-        {"query": "stats"}, {"memory": memory}
-    )
+    tool = MemoryTool()
+    tool.memory = memory
+    result = tool.execute({"query": "stats"}, {})
 
     assert result["success"] is True
     assert "issued 2 commands" in result["result"]

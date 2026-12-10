@@ -18,6 +18,7 @@ For more info: https://www.gnu.org/licenses/gpl-3.0.html
 
 import sounddevice as sd
 import threading
+import time
 import json
 from vosk import Model, KaldiRecognizer
 from PyQt6.QtCore import QObject, pyqtSignal
@@ -27,13 +28,19 @@ from typing import Optional
 
 logger = logging.getLogger("AudioInput")
 
+WAKE_WINDOW_S = 6.0   # dopo la sola wake-word, tempo per pronunciare il comando
+
+
 class AudioInputManager(QObject):
     """Real-time audio with Vosk - Emits raw command text."""
-    
-    command_detected = pyqtSignal(str)  # Raw user text
-    listening_started = pyqtSignal()
-    listening_stopped = pyqtSignal()
-    
+
+    command_detected = pyqtSignal(str)   # Raw user text
+    listening_started = pyqtSignal()     # wake-word sentita (in attesa/ricezione comando)
+    listening_stopped = pyqtSignal()     # comando consegnato o finestra scaduta
+    stream_started = pyqtSignal()        # stream microfono realmente aperto
+    stream_stopped = pyqtSignal(str)     # stream chiuso; arg = motivo errore ("" se normale)
+    partial_detected = pyqtSignal(str)   # testo parziale (feedback immediato)
+
     def __init__(self, wake_word="AYKO", sensitivity=0.5, model_path: Optional[Path] = None):
         super().__init__()
         self.wake_word = wake_word.lower()
@@ -43,14 +50,17 @@ class AudioInputManager(QObject):
         self.recognizer = None
         self.model = None
         self._thread = None
-        
+        self._state_lock = threading.Lock()
+        self._muted = threading.Event()
+        self._awaiting_until = 0.0
+
         try:
             model_root = Path(model_path) if model_path is not None else self._default_model_root()
             resolved_model_path = self._resolve_model_path(model_root)
             if resolved_model_path is None:
                 logger.error("Vosk model not found. Download from https://alphacephei.com/vosk/models")
                 return
-            
+
             self.model = Model(str(resolved_model_path))
             self.recognizer = KaldiRecognizer(self.model, 16000)
             self.model_loaded = True
@@ -77,60 +87,116 @@ class AudioInputManager(QObject):
             ):
                 return candidate
         return None
-    
+
+    def set_muted(self, muted: bool):
+        """Con muted=True il microfono resta aperto ma l'audio viene scartato (es. mentre AYKO parla)."""
+        if muted:
+            self._muted.set()
+        else:
+            self._muted.clear()
+
     def start(self):
         """Start listening for wake-word."""
         if not self.model_loaded:
             logger.error("Model not loaded")
             return
-        
-        if self.is_listening:
-            logger.warning("Already listening, ignoring start()")
-            return
-        
-        self.is_listening = True
-        self._thread = threading.Thread(target=self._listen_loop, daemon=True)
-        self._thread.start()
+
+        with self._state_lock:
+            if self._thread is not None and self._thread.is_alive():
+                if self.is_listening:
+                    logger.warning("Already listening, ignoring start()")
+                    return
+                self._thread.join(timeout=1.5)      # loop precedente in chiusura
+                if self._thread.is_alive():
+                    logger.warning("Previous audio loop still closing, ignoring start()")
+                    return
+
+            try:
+                self.recognizer.Reset()
+            except Exception:
+                pass
+            self._awaiting_until = 0.0
+            self.is_listening = True
+            self._thread = threading.Thread(target=self._listen_loop, name="AudioLoop", daemon=True)
+            self._thread.start()
         logger.info("Listening started")
-    
+
     def stop(self):
-        """Stop listening."""
+        """Stop listening (attende la chiusura del loop, max 1.5s)."""
         self.is_listening = False
+        thread = self._thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=1.5)
         logger.info("Listening stopped")
-    
+
     def _listen_loop(self):
         """Main audio processing loop."""
+        reason = ""
         try:
             with sd.RawInputStream(samplerate=16000, blocksize=4000, channels=1, dtype='int16') as stream:
                 logger.info("Audio stream opened")
-                
+                self.stream_started.emit()
+                was_muted = False
+                last_partial = ""
+
                 while self.is_listening:
                     data, _ = stream.read(4000)
-                    
-                    if self.recognizer.AcceptWaveform(data.tobytes()):
+
+                    if self._muted.is_set():
+                        was_muted = True
+                        continue
+                    if was_muted:
+                        self.recognizer.Reset()
+                        was_muted, last_partial = False, ""
+
+                    self._expire_wake_window()
+
+                    if self.recognizer.AcceptWaveform(bytes(data)):
                         result = json.loads(self.recognizer.Result())
                         text = result.get('text', '').strip()
-                        
+                        last_partial = ""
                         if text:
                             self._process_text(text)
-        
+                    else:
+                        partial = json.loads(self.recognizer.PartialResult()).get('partial', '').strip()
+                        if partial and partial != last_partial:
+                            last_partial = partial
+                            self.partial_detected.emit(partial)
+
         except Exception as e:
+            reason = str(e) or type(e).__name__
             logger.error(f"Audio loop error: {e}")
         finally:
             self.is_listening = False
-    
+            if self._awaiting_until:
+                self._awaiting_until = 0.0
+                self.listening_stopped.emit()
+            self.stream_stopped.emit(reason)
+
+    def _expire_wake_window(self):
+        if self._awaiting_until and time.monotonic() > self._awaiting_until:
+            self._awaiting_until = 0.0
+            self.listening_stopped.emit()
+
+    def _emit_command(self, command: str):
+        self._awaiting_until = 0.0
+        logger.info(f"Command detected: {command}")
+        self.command_detected.emit(command)
+        self.listening_stopped.emit()
+
     def _process_text(self, text):
-        """Check for wake-word and emit command."""
+        """Wake-word + comando nella stessa frase, oppure comando entro WAKE_WINDOW_S dalla sola wake-word."""
         text_lower = text.lower().strip()
-        
+
         if self.wake_word in text_lower:
             self.listening_started.emit()
-            
-            parts = text_lower.split(self.wake_word, 1)
-            if len(parts) > 1:
-                command = parts[1].strip()
-                if command:
-                    logger.info(f"Command detected: {command}")
-                    self.command_detected.emit(command)
-            
-            self.listening_stopped.emit()
+            command = text_lower.split(self.wake_word, 1)[1].strip()
+            if command:
+                self._emit_command(command)
+            else:
+                self._awaiting_until = time.monotonic() + WAKE_WINDOW_S
+        elif self._awaiting_until:
+            if time.monotonic() <= self._awaiting_until:
+                self._emit_command(text_lower)
+            else:
+                self._expire_wake_window()

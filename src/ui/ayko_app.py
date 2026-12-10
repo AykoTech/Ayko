@@ -1,3 +1,4 @@
+# Percorso: src/ui/ayko_app.py
 #!/usr/bin/env python3
 """AYKO App - Finestra principale.
 
@@ -39,6 +40,8 @@ class AykoBridge(QObject):
     commandCompleted = pyqtSignal(str)   # risultato completo di execute_command (vedi core_api.md)
     speaking = pyqtSignal(str)           # {"text": "..."}
     errorOccurred = pyqtSignal(str)      # {"message": "..."}
+    stateChanged = pyqtSignal(str)       # stato reale: listening/wake/processing/speaking/llm/error/phase
+    partialReceived = pyqtSignal(str)    # {"text": "..."} testo parziale dal microfono
 
     def __init__(self, core: AYKOCore, parent=None):
         super().__init__(parent)
@@ -49,6 +52,8 @@ class AykoBridge(QObject):
         self._core.command_completed.connect(self._on_command_completed)
         self._core.speaking.connect(self._on_speaking)
         self._core.error_occurred.connect(self._on_error_occurred)
+        self._core.state_changed.connect(self._on_state_changed)
+        self._core.partial_received.connect(self._on_partial_received)
 
     # ---- AYKOCore -> JS (rilancio come segnali JSON) ----
 
@@ -67,6 +72,12 @@ class AykoBridge(QObject):
     def _on_error_occurred(self, message: str):
         self.errorOccurred.emit(json.dumps({"message": message}))
 
+    def _on_state_changed(self, state: dict):
+        self.stateChanged.emit(json.dumps(state, default=str))
+
+    def _on_partial_received(self, text: str):
+        self.partialReceived.emit(json.dumps({"text": text}))
+
     # ---- JS -> AYKOCore (slot chiamabili dalla dashboard) ----
 
     @pyqtSlot(str)
@@ -83,6 +94,11 @@ class AykoBridge(QObject):
     def stopListening(self):
         """Chiamato dal JS quando l'utente disattiva il microfono."""
         self._core.stop_listening()
+
+    @pyqtSlot(result=str)
+    def getState(self) -> str:
+        """Stato reale corrente (JSON): per allineare una vista appena aperta."""
+        return json.dumps(self._core.get_state(), default=str)
 
 
 class AYKOApp(QMainWindow):

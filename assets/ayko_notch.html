@@ -11,7 +11,7 @@
   --acr:79,216,255; --ac:rgb(var(--acr)); --line2:rgba(var(--acr),.42);
   --ice:#eaf3fb; --mist:#8ea0b8; --mute:#4d5c72;
   --ok:#34e0a1; --warn:#ffb020; --err:#ff5c7a;
-  --ease:cubic-bezier(.22,1,.36,1); --dur:.3s;
+  --ease:cubic-bezier(.32,.72,0,1); --dur:.45s;
 }
 /* ==================== BASE ==================== */
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -30,28 +30,29 @@ button{background:none;border:0;cursor:pointer}
 #island[data-listen="1"][data-state=idle] .dot{background:var(--ac);box-shadow:0 0 8px var(--ac)}
 @keyframes pulse{50%{opacity:.4}}
 .wave{display:none;align-items:center;gap:2px;height:14px;flex:none}
-#island[data-listen="1"] .wave{display:flex}
+#island[data-listen="1"] .wave,#island[data-speak="1"] .wave{display:flex}
+#island[data-speak="1"] .dot{background:var(--ac);box-shadow:0 0 8px var(--ac)}
 .wave i{width:2px;height:100%;border-radius:2px;background:var(--ac);animation:wv 1s ease-in-out infinite}
 .wave i:nth-child(2){animation-delay:-.7s}.wave i:nth-child(3){animation-delay:-.4s}.wave i:nth-child(4){animation-delay:-.2s}
 @keyframes wv{0%,100%{transform:scaleY(.25)}50%{transform:scaleY(1)}}
 
 /* ==================== ISLAND (contenitore animato) ==================== */
 #island{position:absolute;top:6px;left:50%;transform:translateX(-50%);width:132px;height:36px;border-radius:18px;
-  background:var(--bg);border:1px solid var(--line);overflow:hidden;
+  background:var(--bg);border:1px solid var(--line);overflow:hidden;will-change:width,height;backface-visibility:hidden;
   transition:width var(--dur) var(--ease),height var(--dur) var(--ease),border-radius var(--dur) var(--ease),border-color .2s}
 #island[data-level="1"]{border-color:var(--line2)}
 
 /* ---- livello 0: pillola minima ---- */
 #mini{position:absolute;left:0;top:0;height:34px;min-width:130px;max-width:420px;width:max-content;padding:0 16px;
   display:flex;align-items:center;justify-content:center;gap:9px;cursor:pointer;white-space:nowrap;
-  transition:opacity .15s,visibility .15s}
+  transition:opacity .18s ease,visibility .18s}
 #miniTxt{overflow:hidden;text-overflow:ellipsis;max-width:340px;font-weight:600;letter-spacing:.04em}
 #island[data-level="1"] #mini{opacity:0;visibility:hidden;pointer-events:none}
 
 /* ---- livello 1: pannello ---- */
 #view{position:absolute;left:0;top:0;width:498px;padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px;
-  transition:opacity .2s .08s,visibility .2s .08s}
-#island[data-level="0"] #view{opacity:0;visibility:hidden;pointer-events:none;transition-delay:0s}
+  transition:opacity .28s ease .14s,visibility .28s .14s}
+#island[data-level="0"] #view{opacity:0;visibility:hidden;pointer-events:none;transition-duration:.16s;transition-delay:0s}
 #bar{display:flex;align-items:center;gap:8px;height:28px}
 #bar b{letter-spacing:.3em;font-size:12px}
 #statusTxt{color:var(--mist);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
@@ -154,7 +155,7 @@ textarea.fin{resize:none;height:54px}
 <script>
 (()=>{'use strict';
 /* ==================== CONFIG ==================== */
-const CFG={TOP:6,PILL_H:36,EXP_W:500,MAX_H:506,DUR:300,TOAST_MS:4000,BUSY_MS:25000,LOG_MAX:40,HIST_MAX:20};
+const CFG={TOP:6,PILL_H:36,EXP_W:500,MAX_H:506,DUR:450,TOAST_MS:4000,BUSY_MS:45000,LOG_MAX:40,HIST_MAX:20};
 const APP_RE=/^\w[\w .+\-]{0,63}$/;
 const APPS=['chrome','firefox','vscode','spotify','discord','notepad'];
 const SITES=['youtube.com','github.com','google.com'];
@@ -301,9 +302,22 @@ addEventListener('keydown',e=>{if(e.key==='Escape') collapse();});
 addEventListener('blur',()=>{if(level===1&&!pinned&&!busy) collapse();});
 
 /* ==================== STATO VISIVO + TOAST ==================== */
+const LLM_LABEL={offline:'LLM offline',model_missing:'Modello LLM mancante'};
+let llmState='unknown';
+function idleLabel(){return listening?'In ascolto':(LLM_LABEL[llmState]||STATE_LABEL.idle);}
 function setState(s){
   island.dataset.state=s;
-  statusTxt.textContent=(s==='idle'&&listening)?'In ascolto':STATE_LABEL[s]||s;
+  statusTxt.textContent=s==='idle'?idleLabel():STATE_LABEL[s]||s;
+}
+/* stato reale dal backend: ascolto, sintesi vocale, LLM */
+function applySys(st){
+  if(!st) return;
+  listening=!!st.listening;island.dataset.listen=listening?'1':'0';
+  btnMic.setAttribute('aria-pressed',String(listening));
+  island.dataset.speak=st.speaking?'1':'0';
+  llmState=st.llm||'unknown';
+  if(!busy&&island.dataset.state==='idle') setState('idle');
+  fit();
 }
 function toast(text){
   miniTxt.textContent=clean(text).slice(0,120)||'AYKO';fit();
@@ -452,11 +466,10 @@ function buildForm(f){
 /* ==================== MICROFONO / PIN / QUIT ==================== */
 function setListening(v){
   if(!bridge){addMsg('system','Backend non collegato.');return;}
-  listening=v;island.dataset.listen=v?'1':'0';btnMic.setAttribute('aria-pressed',String(v));
-  if(v){bridge.startListening();addMsg('system','Microfono attivo: di\' "AYKO" + comando.');}
-  else bridge.stopListening();
-  if(!busy) setState('idle');
-  fit();
+  if(v){
+    bridge.startListening();
+    setTimeout(()=>{ if(!listening) addMsg('error','Microfono non avviato: controlla modello Vosk e log.'); else addMsg('system','Microfono attivo: di\' "AYKO" + comando.'); },1500);
+  }else bridge.stopListening();
 }
 btnMic.addEventListener('click',()=>setListening(!listening));
 function setPinned(v){pinned=v;btnPin.setAttribute('aria-pressed',String(v));store.set('ayko-notch-pin',v?'1':'0');}
@@ -486,6 +499,8 @@ function connect(){
     bridge.commandCompleted.connect(p=>onDone(parse(p)));
     bridge.errorOccurred.connect(p=>onDone({success:false,result:parse(p).message||'Errore backend'}));
     bridge.speaking.connect(()=>{});
+    if(bridge.stateChanged) bridge.stateChanged.connect(p=>applySys(parse(p)));
+    if(bridge.getState) bridge.getState(p=>applySys(parse(p)));
     report(cur.w,cur.h,cur.r);
   });
 }
