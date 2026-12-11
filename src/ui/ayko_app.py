@@ -15,15 +15,18 @@ import logging
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, QUrl, pyqtSignal, pyqtSlot
-from PyQt6.QtWidgets import QMainWindow
+from PyQt6.QtWebEngineCore import QWebEngineScript
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWebChannel import QWebChannel
 
 from core.core import AYKOCore
+from ui.window_coordinator import ACTIONS, ReportingWindow
 
 logger = logging.getLogger("AYKOApp")
 
-DASHBOARD_PATH = Path(__file__).resolve().parent.parent.parent / "assets" / "ayko_dashboard.html"
+ASSETS_DIR = Path(__file__).resolve().parent.parent.parent / "assets"
+DASHBOARD_PATH = ASSETS_DIR / "ayko_dashboard.html"
+DASHBOARD_HOOKS_PATH = ASSETS_DIR / "ayko_dashboard_hooks.js"
 
 
 class AykoBridge(QObject):
@@ -42,6 +45,7 @@ class AykoBridge(QObject):
     errorOccurred = pyqtSignal(str)      # {"message": "..."}
     stateChanged = pyqtSignal(str)       # stato reale: listening/wake/processing/speaking/llm/error/phase
     partialReceived = pyqtSignal(str)    # {"text": "..."} testo parziale dal microfono
+    windowRequested = pyqtSignal(str)    # azione finestra (vedi window_coordinator.ACTIONS)
 
     def __init__(self, core: AYKOCore, parent=None):
         super().__init__(parent)
@@ -85,6 +89,17 @@ class AykoBridge(QObject):
         """Chiamato dal JS quando l'utente invia un comando testuale."""
         self._core.process_text_command(text)
 
+    @pyqtSlot(str)
+    def processTextCommandConfirmed(self, text: str):
+        """Come processTextCommand, per azioni già confermate dall'utente nella UI (salta la domanda del core)."""
+        self._core.process_text_command(text, confirmed=True)
+
+    @pyqtSlot(str)
+    def requestWindow(self, action: str):
+        """Chiede al coordinatore un'azione sulle finestre (mostra/nascondi/riduci Dashboard, spegni)."""
+        if action in ACTIONS:
+            self.windowRequested.emit(action)
+
     @pyqtSlot()
     def startListening(self):
         """Chiamato dal JS quando l'utente attiva il microfono."""
@@ -101,7 +116,7 @@ class AykoBridge(QObject):
         return json.dumps(self._core.get_state(), default=str)
 
 
-class AYKOApp(QMainWindow):
+class AYKOApp(ReportingWindow):
     """Finestra principale: ospita la dashboard HTML e il bridge verso AYKOCore."""
 
     def __init__(self, core: AYKOCore, parent=None):
@@ -121,10 +136,25 @@ class AYKOApp(QMainWindow):
         self._bridge = AykoBridge(core, parent=self)
         self._channel.registerObject("aykoBridge", self._bridge)
         self._web_view.page().setWebChannel(self._channel)
+        self._bridge.windowRequested.connect(self.windowRequested)
 
+        self._install_hooks()
         self._load_dashboard()
 
         logger.info("✓ AYKOApp initialized")
+
+    def _install_hooks(self):
+        """Inietta (senza modificare l'HTML) i pulsanti riduci/chiudi e il pulsante di spegnimento."""
+        if not DASHBOARD_HOOKS_PATH.exists():
+            logger.warning(f"Hook dashboard non trovati: {DASHBOARD_HOOKS_PATH}")
+            return
+        script = QWebEngineScript()
+        script.setName("ayko-dashboard-hooks")
+        script.setSourceCode(DASHBOARD_HOOKS_PATH.read_text(encoding="utf-8"))
+        script.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentReady)
+        script.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+        script.setRunsOnSubFrames(False)
+        self._web_view.page().scripts().insert(script)
 
     def _load_dashboard(self):
         if not DASHBOARD_PATH.exists():
@@ -137,8 +167,3 @@ class AYKOApp(QMainWindow):
             return
         self._web_view.load(QUrl.fromLocalFile(str(DASHBOARD_PATH)))
         logger.info(f"✓ Dashboard caricata da {DASHBOARD_PATH}")
-
-    def closeEvent(self, event):
-        """Ferma il microfono in modo pulito alla chiusura della finestra."""
-        self._core.stop_listening()
-        super().closeEvent(event)

@@ -49,3 +49,11 @@ def test_failing_callback_does_not_break_update():
     store = SystemStateStore(on_change=boom)
     assert store.update(processing=True) is True
     assert store.snapshot()["processing"] is True
+
+
+def test_confirm_phase_sits_between_speaking_and_wake():
+    store = SystemStateStore()
+    store.update(wake=True, confirm="Vuoi chiudere chrome?")
+    assert store.snapshot()["phase"] == "confirm"
+    store.update(speaking=True)
+    assert store.snapshot()["phase"] == "speaking"

@@ -14,6 +14,7 @@ _DEFAULTS = {
     "wake": False,         # wake-word sentita, in attesa del comando
     "processing": False,   # comando in elaborazione
     "speaking": False,     # TTS in corso
+    "confirm": "",         # domanda in attesa di sì/no (vuoto = nessuna)
     "llm": "unknown",      # unknown | offline | model_missing | ready
     "error": "",           # ultimo errore di sistema (vuoto = nessuno)
 }
@@ -33,6 +34,8 @@ class SystemStateStore:
             return "processing"
         if d["speaking"]:
             return "speaking"
+        if d["confirm"]:
+            return "confirm"
         if d["wake"]:
             return "wake"
         if d["listening"]:

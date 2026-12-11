@@ -19,7 +19,10 @@ SystemStateStore ed è notificato con il segnale state_changed.
 
 import copy
 import logging
+import queue
+import re
 import threading
+import time
 from typing import Dict, Optional
 from datetime import datetime, timezone
 
@@ -30,6 +33,10 @@ from .system_state import SystemStateStore
 logger = logging.getLogger("AYKOCore")
 
 SPEECH_MAX_CHARS = 200
+MAX_QUEUED_COMMANDS = 5
+CONFIRM_TTL_S = 20.0
+_YES = {"si", "sì", "yes", "y", "ok", "conferma", "confermo", "certo", "vai", "procedi", "confirm"}
+_NO = {"no", "annulla", "cancel", "stop", "negativo", "lascia stare", "non farlo"}
 
 
 class AYKOCore(QObject):
@@ -57,6 +64,12 @@ class AYKOCore(QObject):
 
         self.execution_lock = threading.RLock()
         self._timeline_lock = threading.RLock()
+        self._queue: "queue.Queue" = queue.Queue(maxsize=MAX_QUEUED_COMMANDS)
+        self._worker: Optional[threading.Thread] = None
+        self._worker_lock = threading.Lock()
+        self._pending: Optional[Dict] = None      # azione in attesa di conferma
+        self._pending_timer: Optional[threading.Timer] = None
+        self._pending_lock = threading.Lock()
 
         self._parser = None
         self._executor = None
@@ -74,10 +87,16 @@ class AYKOCore(QObject):
         except Exception as e:
             logger.warning(f"Parser unavailable: {e}")
         try:
-            from .tool_registry import ToolExecutor
-            self._executor = ToolExecutor
+            from .tool_registry import TOOL_REGISTRY
+            from .tool_runtime import ToolRuntime
+            self._executor = ToolRuntime(TOOL_REGISTRY)     # policy default-deny + audit log
         except Exception as e:
-            logger.warning(f"ToolExecutor unavailable: {e}")
+            logger.warning(f"ToolRuntime unavailable ({e}): uso ToolExecutor senza audit")
+            try:
+                from .tool_registry import ToolExecutor
+                self._executor = ToolExecutor
+            except Exception as e2:
+                logger.warning(f"ToolExecutor unavailable: {e2}")
         # Collega la memoria iniettata al tool "memory"
         if self.memory is not None and self._executor is not None:
             memory_tool = self._executor.get_tool("memory")
@@ -144,6 +163,12 @@ class AYKOCore(QObject):
     def shutdown(self):
         """Rilascia microfono, voce e monitor LLM (chiamare all'uscita dell'app)."""
         self.stop_listening()
+        self._clear_pending()
+        if self._worker is not None:
+            try:
+                self._queue.put_nowait(None)
+            except queue.Full:
+                pass
         for dep in (self.tts, self.llm):
             if dep is None:
                 continue
@@ -154,30 +179,45 @@ class AYKOCore(QObject):
                 except Exception as e:
                     logger.warning(f"Shutdown error: {e}")
 
-    def process_text_command(self, text: str):
+    def process_text_command(self, text: str, confirmed: bool = False):
         """Punto d'ingresso per input testuale diretto (bypassa il microfono).
-        Utile per test da terminale o per un futuro input testo nella UI.
-        Esegue il comando e lo pronuncia, come un comando vocale."""
-        self._dispatch(text)
+        confirmed=True: l'azione è già stata confermata dall'utente nella UI (salta la domanda di conferma)."""
+        self._dispatch(text, confirmed)
 
     def _on_audio_command(self, text: str):
-        """Gira sul thread del microfono: passa subito il lavoro pesante
-        a un thread dedicato, per non bloccare mai il loop audio."""
+        """Gira sul thread del microfono: accoda subito, non blocca mai il loop audio."""
         self._dispatch(text)
 
-    def _dispatch(self, text: str):
+    def _dispatch(self, text: str, confirmed: bool = False):
         # Nuovo input: interrompe l'audio in corso e svuota la coda vocale.
         if self.tts is not None and hasattr(self.tts, "stop"):
             self.tts.stop()
         self.command_received.emit(text)
-        worker = threading.Thread(target=self._handle_command, args=(text,), daemon=True)
-        worker.start()
+        self._ensure_worker()
+        try:
+            self._queue.put_nowait((text, confirmed))
+        except queue.Full:
+            self.error_occurred.emit("Troppi comandi in coda: riprova tra poco")
 
-    def _handle_command(self, text: str):
-        """Gira su thread dedicato: esegue il comando e lo pronuncia."""
+    def _ensure_worker(self):
+        with self._worker_lock:
+            if self._worker is None or not self._worker.is_alive():
+                self._worker = threading.Thread(target=self._worker_loop, name="CommandWorker", daemon=True)
+                self._worker.start()
+
+    def _worker_loop(self):
+        """Unico consumatore: i comandi vengono eseguiti uno alla volta, in ordine di arrivo."""
+        while True:
+            item = self._queue.get()
+            if item is None:
+                return
+            self._handle_command(*item)
+
+    def _handle_command(self, text: str, confirmed: bool = False):
+        """Esegue il comando e lo pronuncia."""
         try:
             self.command_processing.emit(text)
-            result = self.execute_command(text)
+            result = self.execute_command(text, confirmed=confirmed)
             self.command_completed.emit(result)
             self._speak_result(result)
         except Exception as e:
@@ -213,6 +253,55 @@ class AYKOCore(QObject):
         return "Non sono riuscito a completare il comando: " + cls._speech_text(
             result.get("result", "errore sconosciuto"))
 
+    # ---- Conferma di azioni distruttive ----
+
+    @staticmethod
+    def _needs_confirmation(tool_name: str, args: Dict) -> Optional[str]:
+        """Domanda da porre prima di eseguire, o None se l'azione non richiede conferma."""
+        if tool_name == "close_app":
+            app = str(args.get("app") or "l'app").strip()
+            return f"Vuoi chiudere {app}? Di' sì o no."
+        if tool_name == "memory" and args.get("query") == "clear":
+            return "Vuoi cancellare lo storico dei comandi? Di' sì o no."
+        return None
+
+    @staticmethod
+    def _parse_answer(text: str) -> Optional[str]:
+        t = re.sub(r"[.!?,;]+$", "", text.strip().lower())
+        if t in _YES:
+            return "yes"
+        if t in _NO:
+            return "no"
+        return None
+
+    def _set_pending(self, pending: Dict):
+        with self._pending_lock:
+            if self._pending_timer is not None:
+                self._pending_timer.cancel()
+            self._pending = pending
+            timer = threading.Timer(CONFIRM_TTL_S, self._expire_pending, args=(pending,))
+            timer.daemon = True
+            self._pending_timer = timer
+            timer.start()
+        self.system.update(confirm=pending["prompt"])
+
+    def _expire_pending(self, pending: Dict):
+        with self._pending_lock:
+            if self._pending is not pending:
+                return
+            self._pending = None
+            self._pending_timer = None
+        self.system.update(confirm="")
+
+    def _clear_pending(self) -> Optional[Dict]:
+        with self._pending_lock:
+            pending, self._pending = self._pending, None
+            if self._pending_timer is not None:
+                self._pending_timer.cancel()
+                self._pending_timer = None
+        self.system.update(confirm="")
+        return pending
+
     def _record_command(self, text: str, intent: str, success: bool):
         """Registra il comando nello storico (se iniettato). Non deve mai rompere l'esecuzione."""
         if self.memory is None:
@@ -239,7 +328,7 @@ class AYKOCore(QObject):
 
     # ---- Esecuzione comando ----
 
-    def execute_command(self, text: str) -> Dict:
+    def execute_command(self, text: str, confirmed: bool = False) -> Dict:
         """Esegue un comando testuale attraverso LLM -> Parser -> Tool.
         Chiamabile direttamente (sincrono) per test o uso da terminale."""
         if not isinstance(text, str):
@@ -259,27 +348,50 @@ class AYKOCore(QObject):
             try:
                 tl.append(f"[{timestamp}] START: {text[:50]}")
 
-                intent, args = "unknown", {}
-                if self.llm is not None:
-                    intent, args = self.llm.interpret(text)
-                    tl.append(f"Intent: {intent} ({getattr(self.llm, 'last_source', 'llm')})")
+                intent, args, tool_name, result = "unknown", {}, "unknown", None
 
-                tool_name = "unknown"
-                if self._parser and intent != "unknown":
-                    tool_name, args = self._parser.parse(intent, args)
-                    tl.append(f"Tool: {tool_name}")
-
-                if self._executor and tool_name != "unknown":
-                    result = self._executor.execute(tool_name, args, {"context": self._snapshot_context()})
-                    # Il contesto reale si aggiorna solo se il tool è riuscito.
-                    if result.get("success") and result.get("state_updates"):
-                        self.context.update(result["state_updates"])
+                # Risposta a una conferma in sospeso (sì/no) senza passare dall'LLM.
+                pending = self._clear_pending()
+                answer = self._parse_answer(text) if pending else None
+                if answer == "yes":
+                    intent, tool_name, args = pending["intent"], pending["tool"], pending["args"]
+                    confirmed = True
+                    tl.append(f"Confirmed: {tool_name}")
+                elif answer == "no":
+                    tool_name = "none"
+                    result = {"success": True, "result": "Annullato.", "state_updates": None, "log": "cancelled"}
+                    tl.append("Cancelled pending action")
                 else:
-                    # Nessun tool eseguito: non dichiarare un successo che non c'è stato
-                    result = {"success": False, "result": "Comando non riconosciuto" + self._llm_hint(),
-                              "state_updates": None, "log": ""}
+                    if self.llm is not None:
+                        intent, args = self.llm.interpret(text)
+                        tl.append(f"Intent: {intent} ({getattr(self.llm, 'last_source', 'llm')})")
+                    if self._parser and intent != "unknown":
+                        tool_name, args = self._parser.parse(intent, args)
+                        tl.append(f"Tool: {tool_name}")
 
-                self._record_command(text, intent, bool(result.get("success")))
+                asked = False
+                if result is None and tool_name != "unknown" and not confirmed:
+                    question = self._needs_confirmation(tool_name, args)
+                    if question:
+                        self._set_pending({"intent": intent, "tool": tool_name, "args": args, "prompt": question})
+                        result = {"success": True, "result": question, "needs_confirmation": True,
+                                  "state_updates": None, "log": f"confirmation requested: {tool_name}"}
+                        asked = True
+                        tl.append(f"Confirmation requested: {tool_name}")
+
+                if result is None:
+                    if self._executor and tool_name != "unknown":
+                        result = self._executor.execute(tool_name, args, {"context": self._snapshot_context()})
+                        # Il contesto reale si aggiorna solo se il tool è riuscito.
+                        if result.get("success") and result.get("state_updates"):
+                            self.context.update(result["state_updates"])
+                    else:
+                        # Nessun tool eseguito: non dichiarare un successo che non c'è stato
+                        result = {"success": False, "result": "Comando non riconosciuto" + self._llm_hint(),
+                                  "state_updates": None, "log": ""}
+
+                if not asked:
+                    self._record_command(text, intent, bool(result.get("success")))
 
                 self.state = "idle" if result.get("success") else "error"
                 tl.append(f"[{timestamp}] END: {'SUCCESS' if result.get('success') else 'FAIL'}")

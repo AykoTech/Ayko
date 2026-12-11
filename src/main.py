@@ -21,6 +21,7 @@ try:
     from utils.config import Config
     from ui.ayko_app import AYKOApp
     from ui.ayko_notch import AykoNotch
+    from ui.window_coordinator import WindowCoordinator
 except ImportError as e:
     print(f"ERROR: {e}")
     print("Run: pip install -r requirements.txt")
@@ -75,26 +76,28 @@ def build_core(config: Config) -> AYKOCore:
     return AYKOCore(llm=llm, tts=tts, audio=audio, memory=memory)
 
 
-def build_window(core: AYKOCore, config: Config):
-    """Sceglie la UI da config ui_mode: 'notch' o 'dashboard' (default: notch)."""
+def build_ui(core: AYKOCore, config: Config) -> WindowCoordinator:
+    """Crea notch e coordinatore; la Dashboard nasce solo alla prima apertura.
+    ui_mode ('notch' | 'dashboard') indica la vista iniziale; il default è notch."""
     mode = str(config.get_nested("ui_mode", default="notch")).strip().lower()
     if mode not in UI_MODES:
         logger.warning(f"ui_mode '{mode}' non valido, uso 'notch'")
         mode = "notch"
-    logger.info(f"UI mode: {mode}")
-    return AykoNotch(core) if mode == "notch" else AYKOApp(core)
+    logger.info(f"UI mode iniziale: {mode}")
+    return WindowCoordinator(AykoNotch(core), dashboard_factory=lambda: AYKOApp(core), start_with=mode)
 
 
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("AYKO")
+    app.setQuitOnLastWindowClosed(False)   # chiudere una vista non spegne AYKO: si esce solo da "Spegni"
 
     config = Config()
     core = build_core(config)
 
-    window = build_window(core, config)
+    coordinator = build_ui(core, config)
     app.aboutToQuit.connect(core.shutdown)
-    window.show()
+    coordinator.start()
     sys.exit(app.exec())
 
 

@@ -36,7 +36,6 @@ class AykoNotchBridge(AykoBridge):
     """AykoBridge + slot specifici della finestra notch (chiamabili dal JS)."""
 
     interactiveRectChanged = pyqtSignal(int, int, int, int, int)
-    quitRequested = pyqtSignal()
 
     @pyqtSlot(int, int, int, int, int)
     def setInteractiveRect(self, x: int, y: int, w: int, h: int, r: int):
@@ -45,11 +44,14 @@ class AykoNotchBridge(AykoBridge):
 
     @pyqtSlot()
     def quitApp(self):
-        self.quitRequested.emit()
+        """Compatibilità: equivale a requestWindow("quit")."""
+        self.windowRequested.emit("quit")
 
 
 class AykoNotch(QWidget):
     """Finestra notch: trasparente, sempre in primo piano, senza focus forzato."""
+
+    windowRequested = pyqtSignal(str)   # inoltra le richieste del JS al WindowCoordinator
 
     def __init__(self, core: AYKOCore, parent=None):
         super().__init__(parent)
@@ -78,7 +80,7 @@ class AykoNotch(QWidget):
         self._channel = QWebChannel()
         self._bridge = AykoNotchBridge(core, parent=self)
         self._bridge.interactiveRectChanged.connect(self._apply_mask)
-        self._bridge.quitRequested.connect(self._quit)
+        self._bridge.windowRequested.connect(self.windowRequested)
         self._channel.registerObject("aykoBridge", self._bridge)
         self._view.page().setWebChannel(self._channel)
 
@@ -143,10 +145,6 @@ class AykoNotch(QWidget):
             return
         self._view.load(QUrl.fromLocalFile(str(NOTCH_PATH)))
         logger.info(f"✓ Notch caricato da {NOTCH_PATH}")
-
-    def _quit(self):
-        self.close()
-        QGuiApplication.quit()
 
     def closeEvent(self, event):
         """Ferma il microfono in modo pulito alla chiusura."""

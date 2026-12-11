@@ -146,3 +146,148 @@ def test_speech_is_a_short_first_line():
     assert AYKOCore._build_feedback({"success": True, "result": "uno\ndue"}) == "uno"
     assert AYKOCore._build_feedback({"success": True, "result": "x", "speech": "dedicata"}) == "dedicata"
     assert AYKOCore._build_feedback({"success": False, "result": "boom"}).endswith("boom")
+
+
+# ---- conferma azioni distruttive ----
+
+class Recorder:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, tool, args, state):
+        self.calls.append((tool, dict(args)))
+        return {"success": True, "result": "eseguito", "state_updates": None, "log": ""}
+
+
+def confirm_core(intent=("close_app", {"app": "chrome"})):
+    rec = Recorder()
+    return make_core(llm=FakeLLM(result=intent), fn=rec), rec
+
+
+def test_destructive_tool_asks_before_executing():
+    core, rec = confirm_core()
+    result = core.execute_command("chiudi chrome")
+    assert result["needs_confirmation"] is True
+    assert result["result"] == "Vuoi chiudere chrome? Di' sì o no."
+    assert rec.calls == []
+    assert core.get_state()["confirm"] == result["result"]
+    assert core.get_state()["phase"] == "confirm"
+
+
+def test_yes_executes_the_pending_action_without_llm():
+    core, rec = confirm_core()
+    core.execute_command("chiudi chrome")
+    core.llm.result = ("unknown", {})                # l'LLM non deve essere interpellato
+    result = core.execute_command("Sì.")
+    assert rec.calls == [("close_app", {"app": "chrome"})]
+    assert result["success"] is True and core.get_state()["confirm"] == ""
+
+
+def test_no_cancels_the_pending_action():
+    core, rec = confirm_core()
+    core.execute_command("chiudi chrome")
+    result = core.execute_command("no")
+    assert result["result"] == "Annullato." and rec.calls == []
+    assert core.get_state()["confirm"] == ""
+
+
+def test_unrelated_input_drops_the_pending_action():
+    core, rec = confirm_core()
+    core.execute_command("chiudi chrome")
+    core.llm.result = ("system_info", {"type": "time"})
+    core.execute_command("che ora è")
+    core.llm.result = ("unknown", {})
+    core.execute_command("sì")
+    assert rec.calls == [("system_info", {"type": "time"})]
+
+
+def test_ui_confirmed_command_skips_the_question():
+    core, rec = confirm_core()
+    result = core.execute_command("chiudi chrome", confirmed=True)
+    assert "needs_confirmation" not in result and rec.calls == [("close_app", {"app": "chrome"})]
+
+
+def test_memory_clear_requires_confirmation_but_recent_does_not():
+    core, rec = confirm_core(("memory", {"query": "clear"}))
+    assert core.execute_command("cancella storico")["needs_confirmation"] is True
+    core.llm.result = ("memory", {"query": "recent"})
+    assert "needs_confirmation" not in core.execute_command("cosa ho fatto")
+    assert rec.calls == [("memory", {"query": "recent"})]
+
+
+def test_pending_confirmation_expires(monkeypatch):
+    import time
+    from core import core as core_module
+
+    monkeypatch.setattr(core_module, "CONFIRM_TTL_S", 0.05)
+    core, rec = confirm_core()
+    core.execute_command("chiudi chrome")
+    time.sleep(0.2)
+    assert core.get_state()["confirm"] == ""
+    core.llm.result = ("unknown", {})
+    core.execute_command("sì")
+    assert rec.calls == []
+
+
+def test_asking_for_confirmation_is_not_recorded_in_history():
+    class Mem:
+        def __init__(self):
+            self.rows = []
+
+        def add_command(self, *a):
+            self.rows.append(a)
+
+    mem = Mem()
+    core, rec = confirm_core()
+    core.memory = mem
+    core.execute_command("chiudi chrome")
+    assert mem.rows == []
+    core.execute_command("sì")
+    assert len(mem.rows) == 1
+
+
+# ---- coda comandi ----
+
+def wait_until(cond, timeout=3.0):
+    import time
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.005)
+    return cond()
+
+
+def test_commands_run_one_at_a_time_in_arrival_order():
+    tts = FakeTTS()
+
+    class Echo(FakeLLM):
+        def interpret(self, text):
+            return ("noop", {"n": text})
+
+    core = make_core(llm=Echo(), tts=tts,
+                     fn=lambda t, a, s: {"success": True, "result": "fatto " + a["n"], "state_updates": None, "log": ""})
+    for n in ("uno", "due", "tre"):
+        core.process_text_command(n)
+    assert wait_until(lambda: len(tts.spoken) == 3)
+    assert tts.spoken == ["fatto uno", "fatto due", "fatto tre"]
+    core.shutdown()
+
+
+def test_queue_overflow_reports_an_error_instead_of_growing():
+    import threading
+    from core.core import MAX_QUEUED_COMMANDS
+
+    gate, errors = threading.Event(), []
+
+    def slow(tool, args, state):
+        gate.wait(3)
+        return {"success": True, "result": "ok", "state_updates": None, "log": ""}
+
+    core = make_core(llm=FakeLLM(result=("noop", {})), fn=slow)
+    core.error_occurred.connect(errors.append)
+    for i in range(MAX_QUEUED_COMMANDS + 4):
+        core.process_text_command(f"cmd {i}")
+    gate.set()
+    assert any("coda" in e for e in errors)
+    core.shutdown()

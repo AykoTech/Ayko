@@ -17,6 +17,7 @@ TOOL_CAPABILITIES: Final = MappingProxyType(
         "memory": "memory.read",
         "suggest": "suggestions.read",
         "context_awareness": "screen.read",
+        "google": "workspace.mail_calendar",
     }
 )
 

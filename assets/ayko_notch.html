@@ -70,6 +70,7 @@ button{background:none;border:0;cursor:pointer}
 .msg.assistant{align-self:flex-start}
 .msg.error{align-self:flex-start;border-color:rgba(255,92,122,.5);color:#ffb3bf}
 .msg.system{align-self:center;color:var(--mist);font-size:11px;background:none;border-style:dashed}
+.macts{display:flex;gap:6px;margin-top:6px}
 .mtag{display:inline-block;margin-left:8px;font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
 
 #cmdForm{display:flex;align-items:center;gap:6px;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:999px;padding:4px 4px 4px 14px;transition:border-color .2s}
@@ -135,6 +136,7 @@ textarea.fin{resize:none;height:54px}
     <header id="bar">
       <span class="dot"></span><b>AYKO</b><span id="statusTxt">Pronto</span><span class="sp"></span>
       <button class="ib" id="btnMic" type="button" aria-pressed="false" aria-label="Microfono" title="Microfono"></button>
+      <button class="ib" id="btnDash" type="button" aria-label="Apri Dashboard" title="Apri Dashboard"></button>
       <button class="ib" id="btnPin" type="button" aria-pressed="false" aria-label="Mantieni aperto" title="Mantieni aperto"></button>
       <button class="ib" id="btnClear" type="button" aria-label="Pulisci chat" title="Pulisci chat"></button>
       <button class="ib" id="btnQuit" type="button" aria-label="Chiudi AYKO" title="Chiudi AYKO"></button>
@@ -178,6 +180,7 @@ const ICONS={
  history:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
  suggest:'<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3Z"/>',
  screen:'<rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20h8M12 16v4"/>',
+ dash:'<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="13" y="12" width="8" height="9" rx="1"/><rect x="3" y="15" width="8" height="6" rx="1"/>',
  mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>'
 };
 const icon=n=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('class','ic');s.innerHTML=ICONS[n]||'';return s;};
@@ -253,8 +256,8 @@ const store={get:k=>{try{return localStorage.getItem(k);}catch(e){return null;}}
 
 const island=$('island'),mini=$('mini'),miniTxt=$('miniTxt'),view=$('view'),statusTxt=$('statusTxt'),
       log=$('log'),cmd=$('cmd'),cmdForm=$('cmdForm'),chips=$('chips'),toolBox=$('tool'),
-      btnMic=$('btnMic'),btnPin=$('btnPin'),btnClear=$('btnClear'),btnQuit=$('btnQuit'),btnClose=$('btnClose'),btnSend=$('send');
-[[btnMic,'mic'],[btnPin,'pin'],[btnClear,'trash'],[btnQuit,'power'],[btnClose,'up'],[btnSend,'send']].forEach(([b,i])=>b.append(icon(i)));
+      btnMic=$('btnMic'),btnDash=$('btnDash'),btnPin=$('btnPin'),btnClear=$('btnClear'),btnQuit=$('btnQuit'),btnClose=$('btnClose'),btnSend=$('send');
+[[btnMic,'mic'],[btnDash,'dash'],[btnPin,'pin'],[btnClear,'trash'],[btnQuit,'power'],[btnClose,'up'],[btnSend,'send']].forEach(([b,i])=>b.append(icon(i)));
 
 /* ==================== STATO ==================== */
 let level=0,busy=false,listening=false,pinned=false,bridge=null,lastSent='',
@@ -333,9 +336,16 @@ function setBusy(v){
 }
 
 /* ==================== CHAT ==================== */
-function addMsg(role,text,tool){
+function addMsg(role,text,tool,actions){
   const m=el('div',{class:'msg '+role},el('span',{text:String(text)}));
   if(tool&&tool!=='unknown'&&tool!=='none') m.append(el('span',{class:'mtag',text:tool}));
+  if(actions&&actions.length){
+    m.append(el('div',{class:'macts'},actions.map(([label,cmd,primary])=>{
+      const b=el('button',{type:'button',class:'btn'+(primary?' primary':''),text:label});
+      b.addEventListener('click',()=>{b.parentElement.querySelectorAll('button').forEach(x=>x.disabled=true);send(cmd);});
+      return b;
+    })));
+  }
   log.hidden=false;log.append(m);
   while(log.children.length>CFG.LOG_MAX) log.removeChild(log.firstChild);
   log.scrollTop=log.scrollHeight;
@@ -343,14 +353,14 @@ function addMsg(role,text,tool){
 btnClear.addEventListener('click',()=>{log.replaceChildren();log.hidden=true;});
 
 /* ==================== INVIO COMANDI ==================== */
-function send(text){
+function send(text,confirmed){
   text=clean(text);
   if(!text) return false;
   if(!bridge){addMsg('system','Backend non collegato.');return false;}
   if(busy) return false;
   lastSent=text;hist.push(text);if(hist.length>CFG.HIST_MAX) hist.shift();hIdx=-1;
   addMsg('user',text);setState('processing');setBusy(true);
-  try{bridge.processTextCommand(text);}
+  try{(confirmed&&bridge.processTextCommandConfirmed?bridge.processTextCommandConfirmed:bridge.processTextCommand)(text);}
   catch(err){setBusy(false);setState('error');addMsg('error','Invio fallito: '+err);scheduleIdle();return false;}
   return true;
 }
@@ -397,7 +407,7 @@ function renderTool(){
   if(t.quick&&t.quick.length){
     parts.push(el('div',{class:'quick'},t.quick.map(q=>{
       const b=el('button',{type:'button',class:'btn',text:q.label});
-      b.addEventListener('click',()=>guarded(b,q.confirm,()=>send(q.cmd)));
+      b.addEventListener('click',()=>guarded(b,q.confirm,()=>send(q.cmd,!!q.confirm)));
       return b;
     })));
   }
@@ -458,7 +468,7 @@ function buildForm(f){
       if(msg){err.textContent=msg;return;}
       v[fd.name]=val;
     }
-    guarded(btn,f.confirm,()=>{if(send(f.build(v))&&f.fields.some(x=>x.type==='textarea'||x.name==='query')) form.reset();});
+    guarded(btn,f.confirm,()=>{if(send(f.build(v),!!f.confirm)&&f.fields.some(x=>x.type==='textarea'||x.name==='query')) form.reset();});
   });
   return form;
 }
@@ -474,12 +484,17 @@ function setListening(v){
 btnMic.addEventListener('click',()=>setListening(!listening));
 function setPinned(v){pinned=v;btnPin.setAttribute('aria-pressed',String(v));store.set('ayko-notch-pin',v?'1':'0');}
 btnPin.addEventListener('click',()=>setPinned(!pinned));
-btnQuit.addEventListener('click',()=>guarded(btnQuit,true,()=>{if(listening) bridge&&bridge.stopListening();bridge&&bridge.quitApp();}));
+btnQuit.addEventListener('click',()=>guarded(btnQuit,true,()=>{if(listening) bridge&&bridge.stopListening();bridge&&(bridge.requestWindow?bridge.requestWindow('quit'):bridge.quitApp());}));
+btnDash.addEventListener('click',()=>{if(bridge) bridge.requestWindow('show_dashboard'); else addMsg('system','Backend non collegato.');});
 
 /* ==================== BRIDGE (Python -> JS) ==================== */
 function onDone(r){
   setBusy(false);
   const ok=!!r.success,txt=r.result||(ok?'Fatto.':'Errore');
+  if(r.needs_confirmation){
+    addMsg('assistant',txt,r.tool,[['Sì','sì',true],['No','no']]);
+    setState('received');toast(String(txt).split('\n')[0]);expand();return;
+  }
   addMsg(ok?'assistant':'error',txt,r.tool);
   setState(ok?'ok':'error');toast(String(txt).split('\n')[0]);scheduleIdle();
 }
