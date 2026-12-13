@@ -168,3 +168,84 @@ def test_generated_prompt_is_identical_to_the_previous_hand_written_one():
 def test_builtin_tools_are_instantiated_in_the_registry():
     missing = [s.name for s in tool_catalog.BUILTIN_SPECS if s.name not in TOOL_REGISTRY]
     assert missing == []
+
+
+# ---- normalizzazione degli argomenti dell'LLM ----
+
+@pytest.mark.parametrize(
+    "args, expected",
+    [
+        ({"action": "today", "date": "today"}, {"action": "today", "date": "oggi"}),
+        ({"action": "today", "date": " Tomorrow "}, {"action": "today", "date": "domani"}),
+        ({"action": "today", "date": "day after tomorrow"}, {"action": "today", "date": "dopodomani"}),
+        ({"action": "today", "date": "2026-12-24"}, {"action": "today", "date": "2026-12-24"}),
+        ({"action": "free", "time": "3:30 PM"}, {"action": "free", "time": "15:30"}),
+        ({"action": "free", "time": "9 am", "date": "tomorrow"}, {"action": "free", "time": "09:00", "date": "domani"}),
+        ({"action": "free", "time": "12 am"}, {"action": "free", "time": "00:00"}),
+        ({"action": "free", "time": "12:15 pm"}, {"action": "free", "time": "12:15"}),
+        ({"action": "free", "time": "15:30"}, {"action": "free", "time": "15:30"}),
+        ({"action": "inbox", "count": 5}, {"action": "inbox", "count": 5}),
+    ],
+)
+def test_google_args_are_normalized_to_what_the_tool_accepts(args, expected):
+    spec = tool_spec.get_spec("google")
+    original = dict(args)
+    assert spec.normalize_args(args) == expected
+    assert args == original            # l'input non viene modificato
+
+
+def test_spec_hook_is_applied_by_the_core_before_execution():
+    seen = {}
+
+    class LLM:
+        is_ready, status, last_source = True, "ready", "llm"
+
+        def interpret(self, text):
+            return ("google", {"action": "today", "date": "tomorrow"})
+
+    class Parser:
+        def parse(self, intent, args):
+            return intent, args
+
+    class Executor:
+        @staticmethod
+        def execute(tool, args, state):
+            seen["args"] = dict(args)
+            return {"success": True, "result": "ok", "state_updates": None, "log": ""}
+
+    core = AYKOCore(llm=LLM())
+    core._parser, core._executor = Parser(), Executor
+    core.execute_command("what's on my calendar tomorrow")
+    assert seen["args"] == {"action": "today", "date": "domani"}
+
+
+def test_failing_normalizer_does_not_break_the_command():
+    seen = {}
+
+    def boom(args):
+        raise RuntimeError("normalizer rotto")
+
+    tool_spec.register(ToolSpec("norm_probe", "x.y", EchoTool, normalize_args=boom))
+    try:
+        class LLM:
+            is_ready, status, last_source = True, "ready", "llm"
+
+            def interpret(self, text):
+                return ("norm_probe", {"a": 1})
+
+        class Executor:
+            @staticmethod
+            def execute(tool, args, state):
+                seen["args"] = dict(args)
+                return {"success": True, "result": "ok", "state_updates": None, "log": ""}
+
+        class Parser:
+            def parse(self, intent, args):
+                return intent, args
+
+        core = AYKOCore(llm=LLM())
+        core._parser, core._executor = Parser(), Executor
+        assert core.execute_command("go")["success"] is True
+        assert seen["args"] == {"a": 1}
+    finally:
+        tool_spec.unregister("norm_probe")

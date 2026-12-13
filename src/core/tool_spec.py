@@ -48,6 +48,7 @@ class ToolSpec:
     prompt_examples: Tuple[Tuple[str, Dict], ...] = ()   # (frase, args): intent = name
     prompt_notes: Tuple[str, ...] = ()          # righe extra nel prompt (es. azioni ammesse)
     confirm: Optional[Callable[[Dict], Optional[str]]] = None   # args -> domanda, None = nessuna conferma
+    normalize_args: Optional[Callable[[Dict], Dict]] = None     # args dell'LLM -> args accettati dal tool
 
 
 _lock = threading.RLock()

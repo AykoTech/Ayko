@@ -441,6 +441,13 @@ class AYKOCore(QObject):
                         tool_name, args = self._parser.parse(intent, args)
                         tl.append(f"Tool: {tool_name}")
 
+                spec = get_spec(tool_name) if tool_name != "unknown" else None
+                if spec is not None and spec.normalize_args is not None and isinstance(args, dict):
+                    try:
+                        args = spec.normalize_args(args)
+                    except Exception as e:
+                        logger.warning(f"Argument normalization failed for {tool_name}: {e}")
+
                 asked = False
                 if result is None and tool_name != "unknown" and not confirmed:
                     question = self._needs_confirmation(tool_name, args)

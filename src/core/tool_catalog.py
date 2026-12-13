@@ -11,6 +11,7 @@ Le factory importano in modo lazy: importare questo modulo non carica i tool con
 """
 
 import importlib
+import re
 from typing import Callable, Dict, Optional
 
 from .tool_spec import ToolSpec, register
@@ -31,6 +32,28 @@ def _confirm_memory_clear(args: Dict) -> Optional[str]:
     if args.get("query") == "clear":
         return "Vuoi cancellare lo storico dei comandi? Di' sì o no."
     return None
+
+
+_DATE_WORDS = {
+    "today": "oggi", "tomorrow": "domani", "day after tomorrow": "dopodomani",
+    "the day after tomorrow": "dopodomani", "oggi": "oggi", "domani": "domani", "dopodomani": "dopodomani",
+}
+_AMPM_RE = re.compile(r"^(\d{1,2})(?:[:.](\d{2}))?\s*([ap])\.?m\.?$")
+
+
+def _normalize_google(args: Dict) -> Dict:
+    """L'LLM risponde in inglese (today/tomorrow, 3:30 pm): GoogleTool vuole oggi/domani e HH:MM."""
+    out = dict(args)
+    date = out.get("date")
+    if isinstance(date, str):
+        out["date"] = _DATE_WORDS.get(date.strip().lower(), date.strip())
+    when = out.get("time")
+    if isinstance(when, str):
+        m = _AMPM_RE.match(when.strip().lower())
+        if m:
+            hour = int(m.group(1)) % 12 + (12 if m.group(3) == "p" else 0)
+            out["time"] = f"{hour:02d}:{m.group(2) or '00'}"
+    return out
 
 
 BUILTIN_SPECS = (
@@ -59,7 +82,7 @@ BUILTIN_SPECS = (
              description="Contesto dello schermo",
              prompt_examples=(("what's on my screen", {"question": "what's on my screen"}),)),
     ToolSpec("google", "workspace.mail_calendar", _lazy("google_tool", "GoogleTool"),
-             description="Gmail (IMAP) e Google Calendar (iCal)",
+             description="Gmail (IMAP) e Google Calendar (iCal)", normalize_args=_normalize_google,
              prompt_notes=("google actions (args.action): inbox, read, draft, today, free, status",),
              prompt_examples=(
                  ("any unread emails", {"action": "inbox", "count": 5, "unread_only": True}),
