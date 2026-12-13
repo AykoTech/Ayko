@@ -14,6 +14,7 @@ _DEFAULTS = {
     "wake": False,         # wake-word sentita, in attesa del comando
     "processing": False,   # comando in elaborazione
     "speaking": False,     # TTS in corso
+    "focus": False,        # modalità focus/silenzio: solo avvisi urgenti
     "confirm": "",         # domanda in attesa di sì/no (vuoto = nessuna)
     "llm": "unknown",      # unknown | offline | model_missing | ready
     "error": "",           # ultimo errore di sistema (vuoto = nessuno)

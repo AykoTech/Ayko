@@ -1,38 +1,34 @@
-"""Default-deny capability policy for tools callable through the LLM."""
+"""Default-deny capability policy for tools callable through the LLM.
+
+La policy deriva dai ToolSpec (tool_spec.py): un tool è autorizzato solo se è stato registrato
+con una capability esplicita e non riservata. Un tool non registrato, o con capability
+protetta, resta negato: l'LLM non può concedersi capability tramite argomenti o stato.
+"""
 
 from types import MappingProxyType
-from typing import Final
+from typing import Dict, Final
+
+from . import tool_catalog  # noqa: F401  (registra i tool built-in)
+from .tool_spec import PROTECTED_CAPABILITIES, on_register, on_unregister
+
+__all__ = ["TOOL_CAPABILITIES", "PROTECTED_CAPABILITIES", "is_capability_allowed", "is_tool_authorized"]
+
+_capabilities: Dict[str, str] = {}
 
 
-# New tools must be explicitly listed here before ToolRuntime will execute them.
-# The LLM cannot grant itself capabilities through command arguments or state.
-TOOL_CAPABILITIES: Final = MappingProxyType(
-    {
-        "open_app": "process.launch",
-        "close_app": "process.terminate",
-        "system_info": "system.read",
-        "volume_control": "audio.change",
-        "web_search": "browser.open",
-        "open_url": "browser.open",
-        "memory": "memory.read",
-        "suggest": "suggestions.read",
-        "context_awareness": "screen.read",
-        "google": "workspace.mail_calendar",
-    }
-)
+def _add(spec) -> None:
+    _capabilities[spec.name] = spec.capability
 
-# These capabilities are reserved for trusted application code and are never
-# granted to LLM-routed tools.
-PROTECTED_CAPABILITIES: Final = frozenset(
-    {
-        "permissions.manage",
-        "permissions.modify",
-        "monitoring.disable",
-        "monitoring.stop",
-        "operation_logs.modify",
-        "operation_logs.delete",
-    }
-)
+
+def _remove(spec) -> None:
+    _capabilities.pop(spec.name, None)
+
+
+on_register(_add)
+on_unregister(_remove)
+
+# Vista in sola lettura e sempre aggiornata sui tool registrati.
+TOOL_CAPABILITIES: Final = MappingProxyType(_capabilities)
 
 
 def is_capability_allowed(capability: str) -> bool:
@@ -45,6 +41,6 @@ def is_capability_allowed(capability: str) -> bool:
 
 
 def is_tool_authorized(tool_name: str) -> bool:
-    """Authorize only explicitly listed tools with non-protected capabilities."""
+    """Authorize only explicitly registered tools with non-protected capabilities."""
     capability = TOOL_CAPABILITIES.get(tool_name)
     return capability is not None and is_capability_allowed(capability)

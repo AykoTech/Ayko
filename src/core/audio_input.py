@@ -88,6 +88,10 @@ class AudioInputManager(QObject):
                 return candidate
         return None
 
+    def info(self) -> dict:
+        return {"model_loaded": self.model_loaded, "listening": self.is_listening,
+                "muted": self._muted.is_set(), "wake_word": self.wake_word}
+
     def set_muted(self, muted: bool):
         """Con muted=True il microfono resta aperto ma l'audio viene scartato (es. mentre AYKO parla)."""
         if muted:

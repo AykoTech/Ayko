@@ -36,5 +36,9 @@
     "theme": "dark",
     "animation_speed": 1,
     "refresh_rate": 60
+  },
+  "notch": {
+    "focus_mode": false,
+    "proactive": true
   }
 }

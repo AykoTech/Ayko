@@ -1,27 +1,30 @@
-"""Tool Registry - STATIC mapping only. NO logic."""
+"""Tool Registry - istanze dei tool, derivate dai ToolSpec (vedi tool_spec.py). NO logic."""
 
 import logging
-from .tools import (
-    OpenAppTool, CloseAppTool, SystemInfoTool,
-    VolumeControlTool, WebSearchTool, OpenUrlTool,
-    MemoryTool, SuggesterTool, ContextAwarenessTool
-)
-from .google_tool import GoogleTool
+
+from . import tool_catalog  # noqa: F401  (registra i tool built-in)
+from .tool_spec import on_register, on_unregister
 
 logger = logging.getLogger("ToolRegistry")
 
-TOOL_REGISTRY = {
-    "open_app": OpenAppTool(),
-    "close_app": CloseAppTool(),
-    "system_info": SystemInfoTool(),
-    "volume_control": VolumeControlTool(),
-    "web_search": WebSearchTool(),
-    "open_url": OpenUrlTool(),
-    "memory": MemoryTool(),
-    "suggest": SuggesterTool(),
-    "context_awareness": ContextAwarenessTool(),
-    "google": GoogleTool(),
-}
+TOOL_REGISTRY = {}
+
+
+def _install(spec) -> None:
+    """Istanzia il tool; un tool che non si carica non deve impedire l'avvio degli altri."""
+    try:
+        TOOL_REGISTRY[spec.name] = spec.factory()
+    except Exception as e:
+        TOOL_REGISTRY.pop(spec.name, None)
+        logger.error(f"Tool '{spec.name}' non caricato: {type(e).__name__}: {e}")
+
+
+def _uninstall(spec) -> None:
+    TOOL_REGISTRY.pop(spec.name, None)
+
+
+on_register(_install)
+on_unregister(_uninstall)
 
 
 class ToolExecutor:

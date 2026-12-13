@@ -46,6 +46,7 @@ class AykoBridge(QObject):
     stateChanged = pyqtSignal(str)       # stato reale: listening/wake/processing/speaking/llm/error/phase
     partialReceived = pyqtSignal(str)    # {"text": "..."} testo parziale dal microfono
     windowRequested = pyqtSignal(str)    # azione finestra (vedi window_coordinator.ACTIONS)
+    noticePosted = pyqtSignal(str)       # avviso proattivo (JSON di Notice)
 
     def __init__(self, core: AYKOCore, parent=None):
         super().__init__(parent)
@@ -58,6 +59,7 @@ class AykoBridge(QObject):
         self._core.error_occurred.connect(self._on_error_occurred)
         self._core.state_changed.connect(self._on_state_changed)
         self._core.partial_received.connect(self._on_partial_received)
+        self._core.notice_posted.connect(self._on_notice_posted)
 
     # ---- AYKOCore -> JS (rilancio come segnali JSON) ----
 
@@ -78,6 +80,9 @@ class AykoBridge(QObject):
 
     def _on_state_changed(self, state: dict):
         self.stateChanged.emit(json.dumps(state, default=str))
+
+    def _on_notice_posted(self, notice: dict):
+        self.noticePosted.emit(json.dumps(notice, default=str))
 
     def _on_partial_received(self, text: str):
         self.partialReceived.emit(json.dumps({"text": text}))
@@ -109,6 +114,16 @@ class AykoBridge(QObject):
     def stopListening(self):
         """Chiamato dal JS quando l'utente disattiva il microfono."""
         self._core.stop_listening()
+
+    @pyqtSlot(bool)
+    def setFocusMode(self, enabled: bool):
+        """Modalità focus/silenzio: solo gli avvisi urgenti vengono mostrati."""
+        self._core.set_focus_mode(bool(enabled))
+
+    @pyqtSlot(result=str)
+    def getDiagnostics(self) -> str:
+        """Report diagnostico (JSON) per il pannello della Dashboard."""
+        return json.dumps(self._core.diagnostics_report(), default=str)
 
     @pyqtSlot(result=str)
     def getState(self) -> str:

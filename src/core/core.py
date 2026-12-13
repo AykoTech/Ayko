@@ -28,7 +28,10 @@ from datetime import datetime, timezone
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from .diagnostics import DiagnosticsHub
+from .notifications import NotificationBus
 from .system_state import SystemStateStore
+from .tool_spec import get_spec
 
 logger = logging.getLogger("AYKOCore")
 
@@ -49,8 +52,9 @@ class AYKOCore(QObject):
     error_occurred = pyqtSignal(str)
     state_changed = pyqtSignal(dict)       # snapshot di SystemStateStore a ogni variazione
     partial_received = pyqtSignal(str)     # testo parziale dal microfono
+    notice_posted = pyqtSignal(dict)       # avviso consegnato (Notice.to_dict())
 
-    def __init__(self, llm=None, tts=None, audio=None, parent=None, memory=None):
+    def __init__(self, llm=None, tts=None, audio=None, parent=None, memory=None, notices=None, diagnostics=None):
         super().__init__(parent)
         self.llm = llm
         self.tts = tts
@@ -60,7 +64,14 @@ class AYKOCore(QObject):
         self.state = "idle"           # stato macro (idle/processing/error), compatibilità
         self.context: Dict = {}       # dati accumulati dai tool, mai stringificati
         self.timeline = []
-        self.system = SystemStateStore(on_change=self.state_changed.emit)
+        self._last_snapshot: Optional[Dict] = None
+        self.diagnostics = diagnostics if diagnostics is not None else DiagnosticsHub()
+        self.notices = notices if notices is not None else NotificationBus()
+        self.notices.subscribe(lambda n: self.notice_posted.emit(n.to_dict()))
+        self.notices.on_focus_change(lambda v: self.system.update(focus=v))
+        self.system = SystemStateStore(on_change=self._on_state_change)
+        self.system.update(focus=self.notices.focus_mode)
+        self._last_snapshot = self.system.snapshot()
 
         self.execution_lock = threading.RLock()
         self._timeline_lock = threading.RLock()
@@ -141,6 +152,68 @@ class AYKOCore(QObject):
             a.listening_started.connect(lambda: self.system.update(wake=True))
             a.listening_stopped.connect(lambda: self.system.update(wake=False))
             a.partial_detected.connect(self.partial_received.emit)
+
+    def _on_state_change(self, snapshot: Dict):
+        """Notifica la UI e trasforma le transizioni rilevanti in avvisi."""
+        self.state_changed.emit(snapshot)
+        prev, self._last_snapshot = self._last_snapshot, snapshot
+        if prev is not None:
+            changed = sorted(k for k in snapshot if k != 'phase' and snapshot[k] != prev.get(k))
+            if changed and changed != ['processing']:
+                self.diagnostics.record('state', f"{prev['phase']} -> {snapshot['phase']}", changed=','.join(changed))
+        if prev is None:
+            return
+        try:
+            llm_now, llm_before = snapshot["llm"], prev["llm"]
+            if llm_now in ("offline", "model_missing") and llm_before != llm_now:
+                self.notices.post(
+                    "Ollama non raggiungibile" if llm_now == "offline" else "Modello LLM non installato",
+                    "Modalità base: capisco solo i comandi semplici.", level="warn", source="llm",
+                    dedupe_key="llm-down", cooldown_s=60)
+            elif llm_now == "ready" and llm_before in ("offline", "model_missing"):
+                self.notices.post("LLM di nuovo disponibile", level="info", source="llm",
+                                  dedupe_key="llm-up", cooldown_s=60)
+            err = snapshot["error"]
+            if err.startswith("Microfono") and err != prev["error"]:
+                self.notices.post("Microfono non disponibile", err, level="warn", source="audio",
+                                  dedupe_key="mic-error", cooldown_s=30)
+        except Exception as e:
+            logger.warning(f"Notice generation failed: {e}")
+
+    def set_focus_mode(self, enabled: bool):
+        """Modalità focus: in silenzio passano solo gli avvisi urgenti."""
+        self.notices.set_focus_mode(enabled)
+
+    def diagnostics_report(self) -> Dict:
+        """Report diagnostico: stato, componenti, tool registrati, coda ed eventi recenti (senza testo dei comandi)."""
+        def info(dep):
+            fn = getattr(dep, "info", None)
+            try:
+                return fn() if callable(fn) else None
+            except Exception as e:
+                return {"error": f"{type(e).__name__}"}
+
+        from .tool_spec import all_specs
+        registered = set()
+        if self._executor is not None:
+            registry = getattr(self._executor, "registry", None)
+            if registry is None:
+                try:
+                    from .tool_registry import TOOL_REGISTRY
+                    registry = TOOL_REGISTRY
+                except Exception:
+                    registry = {}
+            registered = set(registry)
+        return {
+            "uptime_s": round(self.diagnostics.uptime_s()),
+            "state": self.get_state(),
+            "components": {"llm": info(self.llm), "tts": info(self.tts), "audio": info(self.audio)},
+            "queue": {"pending": self._queue.qsize(), "max": MAX_QUEUED_COMMANDS},
+            "notices": {"focus": self.notices.focus_mode, "recent": len(self.notices.history())},
+            "tools": [{"name": s.name, "capability": s.capability, "loaded": s.name in registered,
+                       "confirm": s.confirm is not None} for s in all_specs()],
+            "events": self.diagnostics.events(limit=100),
+        }
 
     def get_state(self) -> Dict:
         """Snapshot dello stato reale (listening, wake, processing, speaking, llm, error, phase)."""
@@ -257,13 +330,11 @@ class AYKOCore(QObject):
 
     @staticmethod
     def _needs_confirmation(tool_name: str, args: Dict) -> Optional[str]:
-        """Domanda da porre prima di eseguire, o None se l'azione non richiede conferma."""
-        if tool_name == "close_app":
-            app = str(args.get("app") or "l'app").strip()
-            return f"Vuoi chiudere {app}? Di' sì o no."
-        if tool_name == "memory" and args.get("query") == "clear":
-            return "Vuoi cancellare lo storico dei comandi? Di' sì o no."
-        return None
+        """Domanda da porre prima di eseguire, o None. Deriva da ToolSpec.confirm."""
+        spec = get_spec(tool_name)
+        if spec is None or spec.confirm is None:
+            return None
+        return spec.confirm(args)
 
     @staticmethod
     def _parse_answer(text: str) -> Optional[str]:
@@ -342,6 +413,7 @@ class AYKOCore(QObject):
 
         with self.execution_lock:
             timestamp = datetime.now(timezone.utc).isoformat()
+            started = time.monotonic()
             tl = []
             self.state = "processing"
             self.system.update(processing=True, error="")
@@ -393,6 +465,12 @@ class AYKOCore(QObject):
                 if not asked:
                     self._record_command(text, intent, bool(result.get("success")))
 
+                if result.get("audit_warning"):
+                    self.diagnostics.record("audit", result["audit_warning"], level="warn", tool=tool_name)
+                self.diagnostics.record("command", f"{tool_name}: {'ok' if result.get('success') else 'fail'}",
+                                        level="info" if result.get("success") else "warn", intent=intent, tool=tool_name,
+                                        source=getattr(self.llm, "last_source", None) if self.llm is not None else None,
+                                        duration_ms=round((time.monotonic() - started) * 1000), confirm=asked or None)
                 self.state = "idle" if result.get("success") else "error"
                 tl.append(f"[{timestamp}] END: {'SUCCESS' if result.get('success') else 'FAIL'}")
                 with self._timeline_lock:

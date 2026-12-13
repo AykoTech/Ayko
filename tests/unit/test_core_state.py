@@ -291,3 +291,38 @@ def test_queue_overflow_reports_an_error_instead_of_growing():
     gate.set()
     assert any("coda" in e for e in errors)
     core.shutdown()
+
+
+# ---- avvisi da transizioni di stato ----
+
+def test_llm_going_offline_and_back_posts_notices():
+    llm = FakeLLM()
+    core = make_core(llm=llm)
+    seen = []
+    core.notices.subscribe(seen.append)
+    llm.listener("offline")
+    llm.listener("ready")
+    assert [n.title for n in seen] == ["Ollama non raggiungibile", "LLM di nuovo disponibile"]
+    assert seen[0].level == "warn"
+
+
+def test_microphone_error_posts_a_warning_once():
+    core = make_core()
+    seen = []
+    core.notices.subscribe(seen.append)
+    core.system.update(error="Microfono: no input device")
+    core.system.update(error="Microfono: no input device")
+    assert [n.title for n in seen] == ["Microfono non disponibile"]
+
+
+def test_focus_mode_is_mirrored_in_state_and_filters_notices():
+    llm = FakeLLM()
+    core = make_core(llm=llm)
+    seen = []
+    core.notices.subscribe(seen.append)
+    core.set_focus_mode(True)
+    assert core.get_state()["focus"] is True
+    llm.listener("offline")
+    assert seen == []
+    core.set_focus_mode(False)
+    assert core.get_state()["focus"] is False

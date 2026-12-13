@@ -3,40 +3,16 @@
 import logging
 from typing import Tuple, Dict, Any
 
+from . import tool_catalog  # noqa: F401  (registra i tool built-in)
+from .tool_spec import on_register, on_unregister
+
 logger = logging.getLogger("CommandParser")
 
 class CommandParser:
     """Map intent to tool name. ONLY routing."""
 
-    # STATIC mapping - NO logic, NO conditions
-    INTENT_TO_TOOL = {
-        # System control
-        "open_app": "open_app",
-        "close_app": "close_app",
-
-        # System info
-        "system_info": "system_info",
-        "get_time": "system_info",
-        "get_date": "system_info",
-
-        # Audio
-        "volume_control": "volume_control",
-        "set_volume": "volume_control",
-
-        # Web
-        "web_search": "web_search",
-        "search": "web_search",
-        "open_url": "open_url",
-        "open_website": "open_url",
-
-        # Memoria, suggerimenti, contesto schermo
-        "memory": "memory",
-        "suggest": "suggest",
-        "context_awareness": "context_awareness",
-
-        # Gmail + Google Calendar (azione in args["action"])
-        "google": "google",
-    }
+    # Mappa derivata dai ToolSpec (nome + alias): solo lookup, NO logic, NO conditions.
+    INTENT_TO_TOOL: Dict[str, str] = {}
 
     def parse(self, intent: str, args: Dict[str, Any]) -> Tuple[str, Dict]:
         """Convert intent → tool + args.
@@ -64,3 +40,17 @@ class CommandParser:
         """Register new intent mapping. For future extensions."""
         self.INTENT_TO_TOOL[intent] = tool_name
         logger.info(f"Registered: {intent} → {tool_name}")
+
+
+def _map_spec(spec) -> None:
+    for intent in (spec.name, *spec.intents):
+        CommandParser.INTENT_TO_TOOL[intent.lower().strip()] = spec.name
+
+
+def _unmap_spec(spec) -> None:
+    for intent in [i for i, t in CommandParser.INTENT_TO_TOOL.items() if t == spec.name]:
+        del CommandParser.INTENT_TO_TOOL[intent]
+
+
+on_register(_map_spec)
+on_unregister(_unmap_spec)

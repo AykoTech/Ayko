@@ -18,6 +18,9 @@ try:
     from core.llm_engine import LLMEngine
     from core.tts_engine import TTSEngine
     from core.core import AYKOCore
+    from core.diagnostics import DiagnosticsHub
+    from core.notifications import NotificationBus
+    from core.proactive import BatterySource, ProactiveEngine
     from utils.config import Config
     from ui.ayko_app import AYKOApp
     from ui.ayko_notch import AykoNotch
@@ -73,12 +76,18 @@ def build_core(config: Config) -> AYKOCore:
         except Exception as e:
             logger.warning(f"Command memory unavailable: {e}")
 
-    return AYKOCore(llm=llm, tts=tts, audio=audio, memory=memory)
+    notices = NotificationBus(focus_mode=bool(config.get_nested("notch", "focus_mode", default=False)))
+    notices.on_focus_change(lambda enabled: config.set_nested("notch", {"focus_mode": enabled}))
+
+    diagnostics = DiagnosticsHub()
+    diagnostics.attach_logging()     # warning/errori di tutta l'app nel pannello diagnostico
+
+    return AYKOCore(llm=llm, tts=tts, audio=audio, memory=memory, notices=notices, diagnostics=diagnostics)
 
 
 def build_ui(core: AYKOCore, config: Config) -> WindowCoordinator:
     """Crea notch e coordinatore; la Dashboard nasce solo alla prima apertura.
-    ui_mode ('notch' | 'dashboard') indica la vista iniziale; il default è notch."""
+    ui_mode ('notch' | 'dashboard') indica la vista iniziale."""
     mode = str(config.get_nested("ui_mode", default="notch")).strip().lower()
     if mode not in UI_MODES:
         logger.warning(f"ui_mode '{mode}' non valido, uso 'notch'")
@@ -97,6 +106,10 @@ def main():
 
     coordinator = build_ui(core, config)
     app.aboutToQuit.connect(core.shutdown)
+    if config.get_nested("notch", "proactive", default=True):
+        proactive = ProactiveEngine(core.notices, [BatterySource()])
+        proactive.start()
+        app.aboutToQuit.connect(proactive.stop)
     coordinator.start()
     sys.exit(app.exec())
 

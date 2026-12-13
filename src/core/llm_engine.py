@@ -15,7 +15,9 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 import requests
 
+from . import tool_catalog  # noqa: F401  (registra i tool built-in)
 from .fallback_interpreter import interpret_rules
+from .tool_spec import prompt_examples, prompt_intents, prompt_notes
 
 logger = logging.getLogger("LLM")
 
@@ -26,7 +28,7 @@ WARM_TIMEOUT_MAX = 10.0     # modello già in memoria: risposta attesa rapida
 COLD_TIMEOUT_MIN = 30.0     # primo uso: il caricamento può richiedere più tempo
 RECHECK_AFTER = 3.0         # secondi prima di un controllo "al volo" da interpret()
 
-SYSTEM_PROMPT = """You are a JSON generator.
+_PROMPT_HEAD = """You are a JSON generator.
 Extract the user's intent and parameters ONLY.
 
 Return ONLY valid JSON:
@@ -34,26 +36,18 @@ Return ONLY valid JSON:
   "intent": "action_name",
   "args": {"key": "value"}
 }
-
-INTENTS: open_app, close_app, system_info, volume_control, web_search, open_url, memory, suggest, context_awareness, google
-
-google actions (args.action): inbox, read, draft, today, free, status
-
-Examples:
-"open youtube" → {"intent": "open_app", "args": {"app": "youtube"}}
-"what time is it" → {"intent": "system_info", "args": {"type": "time"}}
-"search python" → {"intent": "web_search", "args": {"query": "python"}}
-"what did i do earlier" → {"intent": "memory", "args": {"query": "recent"}}
-"what can I say" → {"intent": "suggest", "args": {"query": "help"}}
-"what's on my screen" → {"intent": "context_awareness", "args": {"question": "what's on my screen"}}
-"any unread emails" → {"intent": "google", "args": {"action": "inbox", "count": 5, "unread_only": true}}
-"read the first email" → {"intent": "google", "args": {"action": "read", "number": 1}}
-"write to mario@x.it subject hello text see you soon" → {"intent": "google", "args": {"action": "draft", "to": "mario@x.it", "subject": "hello", "body": "see you soon"}}
-"what's on my calendar tomorrow" → {"intent": "google", "args": {"action": "today", "date": "tomorrow"}}
-"am i free at 3:30 pm" → {"intent": "google", "args": {"action": "free", "time": "15:30"}}
-
-NO explanations. JSON ONLY.
 """
+
+
+def build_system_prompt() -> str:
+    """Prompt per l'interpretazione: intent ed esempi derivano dai ToolSpec registrati."""
+    parts = [_PROMPT_HEAD, f"INTENTS: {prompt_intents()}\n"]
+    notes = prompt_notes()
+    if notes:
+        parts.append("\n".join(notes) + "\n")
+    parts.append("Examples:\n" + "\n".join(prompt_examples()) + "\n")
+    parts.append("NO explanations. JSON ONLY.\n")
+    return "\n".join(parts)
 
 
 class LLMEngine:
@@ -91,6 +85,11 @@ class LLMEngine:
     @property
     def is_ready(self) -> bool:
         return self._status == READY
+
+    def info(self) -> Dict[str, Any]:
+        """Stato diagnostico (nessun dato dell'utente)."""
+        return {"model": self.model, "host": self.host, "status": self._status, "warm": self._warm,
+                "last_source": self.last_source, "timeout_s": self.timeout}
 
     def set_status_listener(self, cb: Optional[Callable[[str], None]]) -> None:
         self._listener = cb
@@ -196,7 +195,7 @@ class LLMEngine:
                 self.url,
                 json={
                     "model": self.model,
-                    "prompt": f"{SYSTEM_PROMPT}\n\nUser: {text}",
+                    "prompt": f"{build_system_prompt()}\n\nUser: {text}",
                     "stream": False,
                     "format": "json",
                     "keep_alive": KEEP_ALIVE,

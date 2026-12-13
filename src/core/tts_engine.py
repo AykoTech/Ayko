@@ -53,6 +53,11 @@ class TTSEngine:
     def is_speaking(self) -> bool:
         return self._active
 
+    def info(self) -> Dict:
+        with self._cv:
+            queued = len(self._pending)
+        return {"available": self._available, "speaking": self._active, "queued": queued, "base_rate": self.base_rate}
+
     def set_listeners(self, on_start: Optional[Callable[[], None]] = None,
                       on_end: Optional[Callable[[], None]] = None) -> None:
         """on_start: il worker passa da idle a parlante; on_end: coda esaurita o interrotta."""
