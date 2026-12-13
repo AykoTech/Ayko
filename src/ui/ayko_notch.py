@@ -28,9 +28,9 @@ logger = logging.getLogger("AykoNotch")
 
 NOTCH_PATH = Path(__file__).resolve().parent.parent.parent / "assets" / "ayko_notch.html"
 
-CANVAS_W, CANVAS_H = 560, 520
+CANVAS_W, CANVAS_H = 600, 580
 # Pillola iniziale (x, y, w, h, raggio) valida finche' il JS non invia la misura reale.
-DEFAULT_PILL = (214, 6, 132, 36, 18)
+DEFAULT_PILL = (234, 6, 132, 36, 18)
 
 
 class AykoNotchBridge(AykoBridge):
