@@ -10,8 +10,10 @@ import logging
 from utils.logger import AYKOLogger
 _ayko_logger = AYKOLogger()
 logger = logging.getLogger("AYKO_MAIN")
+_RUNTIME = {}
 
 try:
+    from PyQt6.QtCore import qInstallMessageHandler
     from PyQt6.QtWidgets import QApplication
     from core.audio_input import AudioInputManager
     from core.command_memory import CommandMemory
@@ -31,6 +33,10 @@ except ImportError as e:
     sys.exit(1)
 
 UI_MODES = ("notch", "dashboard")
+
+
+def _qt_message_handler(message_type, context, message):
+    logger.debug("Qt[%s] %s", message_type, message)
 
 
 def build_core(config: Config) -> AYKOCore:
@@ -98,6 +104,7 @@ def build_ui(core: AYKOCore, config: Config) -> WindowCoordinator:
 
 def main():
     app = QApplication(sys.argv)
+    qInstallMessageHandler(_qt_message_handler)
     app.setApplicationName("AYKO")
     app.setQuitOnLastWindowClosed(False)   # chiudere una vista non spegne AYKO: si esce solo da "Spegni"
 
@@ -105,13 +112,27 @@ def main():
     core = build_core(config)
 
     coordinator = build_ui(core, config)
+    # Riferimenti espliciti: evita la raccolta prematura di QObject parentless
+    # durante l'avvio su Windows/PyQt6.
+    coordinator.setParent(app)
+    _RUNTIME.update(app=app, core=core, coordinator=coordinator)
     app.aboutToQuit.connect(core.shutdown)
     if config.get_nested("notch", "proactive", default=True):
         proactive = ProactiveEngine(core.notices, [BatterySource()])
         proactive.start()
         app.aboutToQuit.connect(proactive.stop)
-    coordinator.start()
-    sys.exit(app.exec())
+    try:
+        logger.info("Avvio coordinatore notch")
+        coordinator.start()
+        logger.info("Notch visibile=%s, top-level=%d", coordinator._notch.isVisible(),
+                    len(app.topLevelWidgets()))
+        exit_code = app.exec()
+        logger.warning("Event loop Qt terminato (codice=%s, closingDown=%s)",
+                       exit_code, app.closingDown())
+        sys.exit(exit_code)
+    except BaseException:
+        logger.exception("Errore fatale durante l'avvio/event loop Qt")
+        raise
 
 
 if __name__ == "__main__":
