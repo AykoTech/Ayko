@@ -7,21 +7,22 @@ Python: finestra OS + bridge verso AYKOCore. HTML/CSS/JS: grafica e animazioni.
 - Riusa AykoBridge di ayko_app.py (stessi segnali/slot, stesso nome "aykoBridge").
 - Finestra = canvas fisso trasparente (CANVAS_W x CANVAS_H) in alto al centro
   dello schermo principale. L'HTML comunica il rettangolo della pillola con
-  setInteractiveRect(): solo quell'area riceve il mouse (setMask), il resto
-  del canvas lascia passare i click alle finestre sotto.
+  setInteractiveRect(): solo quell'area (più un piccolo margine) riceve il mouse (setMask),
+  il resto del canvas lascia passare i click alle finestre sotto.
 """
 
 import logging
 from pathlib import Path
 
-from PyQt6.QtCore import QRectF, Qt, QUrl, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QColor, QGuiApplication, QPainterPath, QRegion
+from PyQt6.QtCore import QRect, Qt, QUrl, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QColor, QGuiApplication, QRegion
 from PyQt6.QtWebChannel import QWebChannel
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import QVBoxLayout, QWidget
 
 from core.core import AYKOCore
 from ui.ayko_app import AykoBridge
+from ui.notch_geometry import mask_rect
 
 logger = logging.getLogger("AykoNotch")
 
@@ -118,18 +119,12 @@ class AykoNotch(QWidget):
     # ---- Click-through ----
 
     def _apply_mask(self, x: int, y: int, w: int, h: int, r: int):
-        """Limita input (e disegno) alla pillola; il resto del canvas e' trasparente al mouse."""
-        if w <= 0 or h <= 0:
+        """Limita il mouse alla zona della pillola (con margine); il resto del canvas è click-through.
+        Il raggio r non serve: una maschera a angoli arrotondati ritaglia il disegno e scheggia i bordi."""
+        rect = mask_rect(x, y, w, h, CANVAS_W, CANVAS_H)
+        if rect is None:
             return
-        rect = QRectF(x, y, w, h).adjusted(-1, -1, 1, 1).intersected(
-            QRectF(0, 0, CANVAS_W, CANVAS_H)
-        )
-        if rect.isEmpty():
-            return
-        radius = max(0.0, min(float(r) + 1, rect.width() / 2, rect.height() / 2))
-        path = QPainterPath()
-        path.addRoundedRect(rect, radius, radius)
-        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+        self.setMask(QRegion(QRect(*rect)))
 
     # ---- Ciclo di vita ----
 
