@@ -141,7 +141,6 @@ class NotchWindow(QWidget):
         self._reposition()
         self._load_page()
         self._controller.start()
-        self._apply_acrylic()
 
         self._fullscreen_timer = QTimer(self)
         self._fullscreen_timer.setInterval(1500)
@@ -270,7 +269,11 @@ class NotchWindow(QWidget):
     # ---------------------------------------------------------------- vetro / fullscreen
 
     def _apply_acrylic(self):
-        if sys.platform != "win32":
+        # Durante __init__ la QWidget non possiede ancora un HWND valido.
+        # Chiamare winId()/SetWindowCompositionAttribute in quella fase può
+        # causare un'access violation su Windows 11. showEvent viene eseguito
+        # dopo la creazione della finestra nativa.
+        if sys.platform != "win32" or not self.isVisible() or not self.testAttribute(Qt.WidgetAttribute.WA_WState_Created):
             return
         glass = self._settings.get("glass", {})
         set_acrylic(int(self.winId()), bool(glass.get("acrylic", True)))
