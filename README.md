@@ -15,11 +15,27 @@ pip install -r requirements.txt
 python src/main.py
 ```
 
+Su Windows 11 il modo consigliato è lo script del notch, che crea la venv e avvia la UI:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup_notch.ps1
+```
+
 ### macOS / Linux
 ```bash
 pip install -r requirements.txt
 python src/main.py
 ```
+
+---
+
+## 🪟 AYKONOTCH
+
+La vista **AykoNotch** è una superficie trasparente always-on-top ancorata al bordo superiore dello schermo: pillola compatta con click-through, espansione elastica, monitoraggio agenti AI (Claude Code, Codex, OpenCode), canale HTTP locale autenticato, media player SMTC con spettro e testi, launcher `Alt+Shift+Space`, File Shelf, HUD volume/luminosità/batteria, statistiche, calendario ICS e promemoria.
+
+- Guida completa: [docs/notch/README.md](docs/notch/README.md)
+- Protocollo del canale e integrazione agenti: [docs/notch/channel.md](docs/notch/channel.md)
+- Merge nel branch `notch`: [docs/notch/INTEGRATION.md](docs/notch/INTEGRATION.md)
 
 ---
 
@@ -156,6 +172,9 @@ ayko/
 | [COMMANDS.md](docs/guides/COMMANDS.md) | Lista comandi disponibili |
 | [core_api.md](docs/api/core_api.md) | API di AYKOCore |
 | [tools_api.md](docs/api/tools_api.md) | API dei tool |
+| [AykoNotch](docs/notch/README.md) | Finestra notch, funzioni e installazione Windows |
+| [Canale notch](docs/notch/channel.md) | Protocollo HTTP v1/v2, token, eventi agente |
+| [Integrazione notch](docs/notch/INTEGRATION.md) | File aggiunti/modificati e checklist di merge |
 
 ---
 
@@ -164,3 +183,9 @@ ayko/
 GNU General Public License v3.0 — [LICENSE](LICENSE)
 
 **Creator:** Edoardo Pensi
+
+---
+
+## 💜 CREDITI E ISPIRAZIONE
+
+AykoNotch è ispirato a [not-boring-notch](https://github.com/AllenReder/not-boring-notch) di Allen Reder, distribuito con licenza GPL-3.0. L'implementazione per Windows 11 è indipendente e non include codice del progetto originale; il ringraziamento va all'autore per l'idea e la direzione visiva. AYKO e AykoNotch restano distribuiti con licenza GPL-3.0, compatibile con l'originale.

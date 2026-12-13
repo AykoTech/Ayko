@@ -9,11 +9,12 @@ let level='pill',peek=false,sizer=null,island,mini,card,view;
 N.reportRect=(w,h,r,m=0)=>N.call('setInteractiveRect',
   Math.round((innerWidth-w)/2)-m,C.TOP-m,Math.round(w)+2*m,Math.round(h)+2*m,Math.round(r));
 
+const notch=()=>!!island&&island.dataset.shape==='notch';
 function sizeFor(){
-  if(level==='pill'){const h=C.PILL_H+(peek?C.PEEK_H:0);return[Math.ceil(mini.offsetWidth)+2+(peek?C.PEEK_W:0),h,h/2];}
+  if(level==='pill'){const h=C.PILL_H+(peek?C.PEEK_H:0);return[Math.ceil(mini.offsetWidth)+2+(peek?C.PEEK_W:0),h,notch()?Math.min(10,h/2):h/2];}
   if(level==='card') return[C.CARD_W,Math.min(C.MAX_CARD_H,Math.ceil(card.offsetHeight)+2),20];
   if(level==='drop') return[C.DROP_W,C.DROP_H,26];
-  return[C.EXP_W,Math.min(C.MAX_H,Math.ceil(view.offsetHeight)+2),26];
+  return[C.EXP_W,Math.min(C.MAX_H,Math.ceil(view.offsetHeight)+2),notch()?22:26];
 }
 N.ui.fit=function(instant){if(sizer){const[w,h,r]=sizeFor();sizer.to(w,h,r,instant);}};
 N.ui.level=()=>level;

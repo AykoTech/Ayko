@@ -1,8 +1,7 @@
 /* Percorso: assets/notch/js/modules/system.js
- * Scheda Sistema: CPU, RAM, rete, batteria con sparkline. Legge N.state.system; il provider
+ * Scheda Stats: CPU, GPU, RAM, temperatura, rete e disco con sparkline. Il provider
  * (N.providers.system) espone start()/stop() e viene avviato solo quando la scheda è visibile. */
 (function(N){'use strict';
-const Y=N.sysview={};
 const {el,icon}=N;
 const NS='http://www.w3.org/2000/svg';
 const W=120,H=30;
@@ -23,14 +22,19 @@ function draw(key,hist,max){
   const pts=hist.map((v,i)=>((i/(n-1))*W).toFixed(1)+','+(H-1-Math.min(1,v/top)*(H-3)).toFixed(1)).join(' ');
   t.sp.pl.setAttribute('points',pts);t.sp.pg.setAttribute('points','0,'+H+' '+pts+' '+W+','+H);
 }
-function paint(s){
-  if(!s||!tiles.cpu) return;
-  tiles.cpu.val.replaceChildren(Math.round(s.cpu.v)+'',el('small',{text:'%'}));tiles.cpu.root.dataset.warn=s.cpu.v>85?'1':'0';draw('cpu',s.cpu.h,100);
-  tiles.ram.val.replaceChildren(Math.round(s.ram.v)+'',el('small',{text:'%'}));tiles.ram.root.dataset.warn=s.ram.v>85?'1':'0';draw('ram',s.ram.h,100);
-  const mx=Math.max(50,...s.net.h);
-  tiles.net.val.replaceChildren(Math.round(s.net.down)+'',el('small',{text:'KB/s ↓  '+Math.round(s.net.up)+' ↑'}));draw('net',s.net.h,mx);
-  tiles.bat.val.replaceChildren(Math.round(s.bat.v)+'',el('small',{text:'%'+(s.bat.charging?' ⚡':'')}));
-  tiles.bat.root.dataset.warn=(s.bat.v<20&&!s.bat.charging)?'1':'0';draw('bat',s.bat.h,100);
+const h=arr=>Array.isArray(arr)?arr:[];
+function paint(raw){
+  if(!raw||!tiles.cpu) return;
+  const s=N.normSystem(raw)||raw;
+  const cpu=s.cpu||{v:0,h:[]},ram=s.ram||{v:0,h:[]},gpu=s.gpu||{v:0,h:[]},temp=s.temp||{v:0,h:[]},net=s.net||{down:0,up:0,h:[]},disk=s.disk||{v:0,h:[]};
+  tiles.cpu.val.replaceChildren(Math.round(cpu.v)+'',el('small',{text:'%'}));tiles.cpu.root.dataset.warn=cpu.v>85?'1':'0';draw('cpu',h(cpu.h),100);
+  const gv=raw.gpu&&raw.gpu.value==null?null:gpu.v;
+  tiles.gpu.val.replaceChildren(gv==null?'n/d':Math.round(gv)+'',el('small',{text:gv==null?'':'%'}));tiles.gpu.root.dataset.warn=gv>90?'1':'0';draw('gpu',h(gpu.h),100);
+  tiles.ram.val.replaceChildren(Math.round(ram.v)+'',el('small',{text:'%'}));tiles.ram.root.dataset.warn=ram.v>85?'1':'0';draw('ram',h(ram.h),100);
+  tiles.temp.val.replaceChildren(temp.v?Math.round(temp.v):'—',el('small',{text:'°C'}));tiles.temp.root.dataset.warn=temp.v>85?'1':'0';draw('temp',h(temp.h),100);
+  const mx=Math.max(50,...h(net.h));
+  tiles.net.val.replaceChildren(Math.round(net.down)+'',el('small',{text:'KB/s ↓  '+Math.round(net.up)+' ↑'}));draw('net',h(net.h),mx);
+  tiles.disk.val.replaceChildren(Math.round(disk.v)+'',el('small',{text:'% · '+Math.round(disk.free||0)+' GB liberi'}));tiles.disk.root.dataset.warn=disk.v>90?'1':'0';draw('disk',h(disk.h),100);
 }
 function sync(){
   const p=N.providers.system;if(!p) return;
@@ -40,7 +44,9 @@ function sync(){
 }
 N.modules.system={init(){
   const page=document.querySelector('.page[data-page="system"]');
-  page.append(el('div',{class:'sysgrid'},tile('cpu','CPU','sys'),tile('ram','Memoria','sys'),tile('net','Rete','wifi'),tile('bat','Batteria','battery')));
+  page.append(el('div',{class:'sysgrid'},
+    tile('cpu','CPU','sys'),tile('gpu','GPU','gauge'),tile('ram','Memoria','sys'),
+    tile('temp','Temp','temp'),tile('net','Rete','wifi'),tile('disk','Disco','disk')));
   N.bus.on('state:system',paint);N.bus.on('tab',sync);N.bus.on('level',sync);
   if(N.state.system) paint(N.state.system);
 }};

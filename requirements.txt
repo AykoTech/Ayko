@@ -35,3 +35,11 @@ pytest-qt==4.2.0
 # nltk==3.8.1          # personality.py (skeleton)
 # numpy==1.24.3        # voice_emotion.py (skeleton)
 # scipy==1.11.4        # voice_emotion.py (skeleton)
+
+# ===== AYKONOTCH (Windows 11; su altri OS vengono ignorate) =====
+winsdk>=1.0.0b9; sys_platform == "win32"        # SMTC (media in riproduzione)
+pycaw>=20240210; sys_platform == "win32"        # volume di sistema
+comtypes>=1.2.0; sys_platform == "win32"        # base di pycaw
+numpy>=1.24.0; sys_platform == "win32"          # spettro audio
+soundcard>=0.4.3; sys_platform == "win32"       # WASAPI loopback
+pywin32>=306; sys_platform == "win32"           # collegamenti .lnk / finestre

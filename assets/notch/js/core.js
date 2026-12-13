@@ -31,8 +31,10 @@ N.state={
   media:null,                       // {track,index,playing,position,duration}
   agents:[],                        // [{id,name,status,task,progress,approval}]
   shelf:{items:[],dragging:false},
-  system:null,                      // {cpu,ram,net,bat} con storico
-  hud:null                          // {kind,value}
+  system:null,                      // {cpu,ram,gpu,temp,net,disk} con storico
+  hud:null,                         // {kind,value}
+  inbox:[],                         // notifiche del canale
+  banner:null                       // banner corrente
 };
 N.setState=function(slice,patch){
   const cur=N.state[slice],plain=v=>v&&typeof v==='object'&&!Array.isArray(v);
@@ -59,6 +61,15 @@ N.clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 N.fmtTime=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
 N.fmtSize=b=>b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(1)+' MB';
 N.storage={get:k=>{try{return localStorage.getItem(k);}catch(e){return null;}},set:(k,v)=>{try{localStorage.setItem(k,v);}catch(e){}}};
+/* normalizza le metriche del backend ({cpu:{value,history}}) e quelle legacy dei mock ({cpu:{v,h}}) */
+N.normSystem=function(s){
+  if(!s) return null;
+  const n=o=>({v:o&&o.value!=null?+o.value:+((o&&o.v)||0),h:(o&&(o.history||o.h))||[]});
+  return {cpu:n(s.cpu),ram:n(s.ram),gpu:n(s.gpu),temp:n(s.temp),
+    net:{down:+(s.net&&s.net.down||0),up:+(s.net&&s.net.up||0),h:(s.net&&(s.net.history||s.net.h))||[]},
+    disk:{v:+(s.disk&&(s.disk.value!=null?s.disk.value:s.disk.v)||0),read:+(s.disk&&s.disk.read||0),write:+(s.disk&&s.disk.write||0),
+      free:+(s.disk&&s.disk.free||0),total:+(s.disk&&s.disk.total||0),h:(s.disk&&(s.disk.history||s.disk.h))||[]}};
+};
 /* chiamata sicura al bridge Python (no-op se assente) */
 N.call=(name,...a)=>{const b=N.bridge;if(b&&typeof b[name]==='function'){try{return b[name](...a);}catch(e){console.warn('[notch bridge]',name,e);}}};
 

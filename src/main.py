@@ -93,7 +93,7 @@ def build_ui(core: AYKOCore, config: Config) -> WindowCoordinator:
         logger.warning(f"ui_mode '{mode}' non valido, uso 'notch'")
         mode = "notch"
     logger.info(f"UI mode iniziale: {mode}")
-    return WindowCoordinator(AykoNotch(core), dashboard_factory=lambda: AYKOApp(core), start_with=mode)
+    return WindowCoordinator(AykoNotch(core, config), dashboard_factory=lambda: AYKOApp(core), start_with=mode)
 
 
 def main():

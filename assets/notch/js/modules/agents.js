@@ -1,12 +1,12 @@
 /* Percorso: assets/notch/js/modules/agents.js
- * Scheda Agenti AI + indicatori nella pillola/card. Legge N.state.agents e invia azioni a N.providers.agents:
- *   provider = { command(id, 'approve'|'deny'|'stop'|'restart') }
- * Il provider emette anche  N.bus 'agents:event' {type:'waiting'|'done'|'error', agent}  per card e toast. */
+ * Scheda Agenti AI + indicatori nella pillola/card. Legge N.state.agents e invia azioni a
+ * N.providers.agents: command(id, 'focus'|'approve'|'deny'|'stop'|'dismiss').
+ * Il backend manda i banner di attesa/fine turno; il mock usa N.bus 'agents:event'. */
 (function(N){'use strict';
 const G=N.agents={};
-const {el}=N;
+const {el,icon}=N;
 const LABEL={idle:'Inattivo',thinking:'Ragiona',running:'In esecuzione',waiting:'Approvazione',done:'Completato',error:'Errore'};
-let list,sigs=new Map();
+let list,sigs=new Map(),head;
 const cmd=(id,a)=>{const p=N.providers.agents;if(p) p.command(id,a);};
 
 function ringEl(a){
@@ -20,15 +20,17 @@ function ringEl(a){
 }
 function actions(a){
   const mk=(label,act,cls)=>{const b=el('button',{type:'button',class:'btn '+(cls||''),text:label});b.addEventListener('click',()=>cmd(a.id,act));return b;};
-  if(a.status==='waiting') return[mk('Approva','approve','primary'),mk('Nega','deny')];
-  if(a.status==='thinking'||a.status==='running') return[mk('Interrompi','stop')];
-  if(a.status==='done'||a.status==='error') return[mk('Riavvia (demo)','restart')];
-  return[];
+  const out=[];
+  if(a.status==='waiting'){out.push(mk('Apri terminale','focus','primary'),mk('Nega','deny'),mk('Ignora','dismiss'));}
+  else if(a.status==='running'||a.status==='thinking'){out.push(mk('Apri','focus'),mk('Interrompi','stop'));}
+  else if(a.status==='error'||a.status==='done'){out.push(mk('Apri','focus'));}
+  return out;
 }
 function build(a){
+  const sub=a.status==='waiting'&&a.approval?a.approval.prompt:(a.task||(a.cwd||''));
   const row=el('div',{class:'agent','data-status':a.status,'data-id':a.id},
     ringEl(a),
-    el('div',{},el('b',{text:a.name}),el('small',{text:a.status==='waiting'&&a.approval?a.approval.prompt:(a.task||LABEL[a.status])})),
+    el('div',{class:'amain'},el('b',{},a.name,a.assistant?el('span',{class:'atag',text:'Ayko'}):null),el('small',{text:sub})),
     el('span',{class:'chipst',text:LABEL[a.status]||a.status}),
     el('div',{class:'abar'},el('i')),
     el('div',{class:'aact'},actions(a)));
@@ -37,29 +39,37 @@ function build(a){
   return row;
 }
 function render(agents){
+  if(!list) return;
   const live=new Set();
-  for(const a of agents){
+  for(const a of agents||[]){
     live.add(a.id);
-    const sig=[a.status,a.task,a.approval&&a.approval.prompt].join('|');
-    let row=list.querySelector('[data-id="'+a.id+'"]');
-    if(!row||sigs.get(a.id)!==sig){            // cambio strutturale: ricostruisce la riga
+    const sig=[a.status,a.task,a.approval&&a.approval.prompt,a.name].join('|');
+    let row=list.querySelector('[data-id="'+CSS.escape(a.id)+'"]');
+    if(!row||sigs.get(a.id)!==sig){
       const nr=build(a);row?row.replaceWith(nr):list.append(nr);sigs.set(a.id,sig);
-    }else{                                      // solo avanzamento: aggiorna la barra
+    }else{
       row.querySelector('.abar i').style.setProperty('--f',Math.round((a.progress||0)*100)+'%');
     }
   }
   [...list.children].forEach(r=>{if(!live.has(r.dataset.id)) r.remove();});
-  const active=agents.filter(a=>['thinking','running','waiting'].includes(a.status)).length;
+  const active=(agents||[]).filter(a=>['thinking','running','waiting'].includes(a.status)).length;
+  const waiting=(agents||[]).filter(a=>a.status==='waiting').length;
+  if(head) head.textContent=agents&&agents.length?(agents.length+' sessioni · '+active+' attive'+(waiting?' · '+waiting+' in attesa':'')):'Nessuna sessione attiva';
   N.panel.setBadge('agents',active||'');
-  N.panel.setPip('agents',agents.some(a=>a.status==='waiting'));
+  N.panel.setPip('agents',waiting>0);
+  N.ui.fit();
 }
 
 N.modules.agents={init(){
-  list=el('div',{class:'agents'});
-  document.querySelector('.page[data-page="agents"]').append(list);
+  const page=document.querySelector('.page[data-page="agents"]');
+  head=el('div',{class:'ahead'},el('span',{class:'muted'}));
+  const hooks=el('button',{type:'button',class:'btn',text:'Hook'});
+  hooks.addEventListener('click',()=>N.panel.setTab('settings'));
+  page.append(el('div',{class:'abarhead'},head,hooks),el('div',{class:'agents',id:'agentList'}));
+  list=N.$('agentList');
   N.bus.on('state:agents',render);
 
-  /* eventi dal provider -> card / toast quando il pannello è chiuso */
+  /* eventi dal provider mock -> card / toast quando il pannello è chiuso */
   N.bus.on('agents:event',({type,agent})=>{
     if(!agent) return;
     if(type==='waiting'&&N.ui.level()!=='panel'){

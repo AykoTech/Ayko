@@ -21,16 +21,26 @@ function paintLyrics(m,force){
   lyr.replaceChildren(...[i-1,i,i+1].map((k,n)=>el('span',{class:n===1?'cur':'',text:L[k]?L[k][1]:'\u00a0'})));
 }
 function paint(m){
-  if(!m||!m.track) return;
+  if(!m||!m.track){paintEmpty();return;}
   const t=m.track;
-  cover.style.setProperty('--h1',t.hue[0]);cover.style.setProperty('--h2',t.hue[1]);cover.dataset.playing=m.playing?'1':'0';
-  title.textContent=t.title;artist.textContent=t.artist;album.textContent=t.album;
+  cover.style.setProperty('--h1',t.hue?t.hue[0]:198);cover.style.setProperty('--h2',t.hue?t.hue[1]:286);cover.dataset.playing=m.playing?'1':'0';
+  cover.dataset.art=t.art?'1':'0';
+  cover.style.backgroundImage=t.art?'url("'+t.art+'")':'';
+  title.textContent=t.title;artist.textContent=t.artist;
+  album.textContent=[t.album,m.source].filter(Boolean).join(' · ');
   cur.textContent=fmtTime(m.position);dur.textContent=fmtTime(m.duration);
   fill.style.setProperty('--f',(m.duration?m.position/m.duration*100:0).toFixed(2)+'%');
   if(play.dataset.p!==String(m.playing)){play.dataset.p=String(m.playing);play.replaceChildren(icon(m.playing?'pause':'play'));
     play.setAttribute('aria-label',m.playing?'Pausa':'Riproduci');}
   paintLyrics(m,false);
   loopMaybe();
+}
+function paintEmpty(){
+  if(!title) return;
+  title.textContent='Nessun media';artist.textContent='Apri un player (Spotify, YouTube Music, VLC…)';
+  album.textContent='';cur.textContent='0:00';dur.textContent='0:00';fill.style.setProperty('--f','0%');
+  cover.style.backgroundImage='';cover.dataset.playing='0';cover.dataset.art='0';
+  lyr.replaceChildren(el('span',{class:'cur',text:'Il testo sincronizzato appare qui'}));
 }
 
 /* ---- visualizzatore: canvas a barre, attivo solo se la scheda è visibile ---- */
@@ -79,8 +89,8 @@ N.modules.media={init(){
     if(e.key==='ArrowLeft') cmd('seek',N.clamp((m.position-5)/m.duration,0,1));
   });
 
-  N.bus.on('state:media',m=>{if(m&&m.track){paint(m);}});
+  N.bus.on('state:media',m=>{if(m&&m.track){paint(m);}else paintEmpty();});
   N.bus.on('tab',loopMaybe);N.bus.on('level',loopMaybe);
-  if(N.state.media) {lastIdx=-2;paint(N.state.media);}
+  if(N.state.media) {lastIdx=-2;paint(N.state.media);} else paintEmpty();
 }};
 })(window.AykoNotch);

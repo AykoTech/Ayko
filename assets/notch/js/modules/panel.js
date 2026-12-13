@@ -1,5 +1,6 @@
 /* Percorso: assets/notch/js/modules/panel.js
- * Tab del pannello: Home | Media | Shelf | Agenti | Sistema | (Demo). Gestisce selezione, badge e indicatori. */
+ * Schede del pannello: Home | Media | Shelf | Agenti | Stats | Calendario | Inbox | Impostazioni (+ Demo).
+ * "launcher" è una scheda nascosta usata dalla vista launcher. */
 (function(N){'use strict';
 const P=N.panel={tab:'home',tabs:[]};
 const {el,icon}=N;
@@ -10,7 +11,11 @@ P.tabs=[
   {id:'media',label:'Media',icon:'music'},
   {id:'shelf',label:'Shelf',icon:'tray'},
   {id:'agents',label:'Agenti',icon:'bot'},
-  {id:'system',label:'Sistema',icon:'pulse'}
+  {id:'system',label:'Stats',icon:'pulse'},
+  {id:'calendar',label:'Agenda',icon:'calendar'},
+  {id:'inbox',label:'Inbox',icon:'inbox'},
+  {id:'settings',label:'Setup',icon:'settings'},
+  {id:'launcher',label:'Launcher',icon:'search',hidden:true}
 ];
 if(N.config.dev) P.tabs.push({id:'demo',label:'Demo',icon:'flask'});
 
@@ -27,7 +32,7 @@ P.setPip=(id,on)=>{const p=nav.querySelector('.tab[data-tab="'+id+'"] .pip');if(
 
 N.modules.panel={init(){
   nav=N.$('tabs');view=N.$('view');
-  nav.replaceChildren(...P.tabs.map(t=>{
+  nav.replaceChildren(...P.tabs.filter(t=>!t.hidden).map(t=>{
     const b=el('button',{type:'button',role:'tab',class:'tab','data-tab':t.id,'aria-selected':'false','aria-label':t.label,title:t.label},
       icon(t.icon),el('span',{text:t.label}),el('span',{class:'badge'}),el('span',{class:'pip',hidden:true}));
     b.addEventListener('click',()=>P.setTab(t.id));return b;

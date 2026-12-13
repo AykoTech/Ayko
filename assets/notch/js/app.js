@@ -1,7 +1,8 @@
 /* Percorso: assets/notch/js/app.js
- * Avvio: inizializza i moduli nell'ordine corretto e registra le scorciatoie valide con la finestra a fuoco. */
+ * Avvio: inizializza i moduli nell'ordine corretto e registra le scorciatoie valide con la finestra a fuoco.
+ * La hotkey globale Alt+Shift+Space è registrata da Qt; Alt+Spazio qui è solo il fallback in pagina. */
 (function(N){'use strict';
-const ORDER=['levels','pill','cards','panel','palette','assistant','hud','media','agents','shelf','system','demo','mock','bridge'];
+const ORDER=['levels','pill','cards','panel','palette','assistant','hud','media','agents','shelf','system','inbox','calendar','launcher','settings','demo','mock','bridge'];
 N.start=function(){
   ORDER.forEach(name=>{
     const m=N.modules[name];
@@ -11,11 +12,12 @@ N.start=function(){
 
   addEventListener('keydown',e=>{
     if(e.key==='Escape'){N.ui.collapse();return;}
-    if(e.altKey&&e.code==='Space'){e.preventDefault();N.ui.level()==='panel'?N.ui.collapse():N.ui.expand();return;}   // stand-in del ⌥Space globale
+    if(e.altKey&&e.code==='Space'){e.preventDefault();N.launcher&&N.launcher.toggle();return;}   // fallback locale della hotkey globale
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
       e.preventDefault();N.ui.expand();N.panel.setTab('home');setTimeout(()=>N.$('cmd').focus(),60);return;}
-    if(e.altKey&&/^[1-6]$/.test(e.key)&&N.ui.level()==='panel'){
-      const t=N.panel.tabs[+e.key-1];if(t){e.preventDefault();N.panel.setTab(t.id);}
+    if((e.ctrlKey||e.metaKey)&&e.key===','){e.preventDefault();N.ui.expand();N.panel.setTab('settings');return;}
+    if(e.altKey&&/^[1-9]$/.test(e.key)&&N.ui.level()==='panel'){
+      const tabs=N.panel.tabs.filter(t=>!t.hidden);const t=tabs[+e.key-1];if(t){e.preventDefault();N.panel.setTab(t.id);}
     }
   });
   /* il pannello si chiude quando perde il focus (se non fissato, non occupato e senza trascinamento) */

@@ -40,6 +40,78 @@
     "refresh_rate": 60
   },
   "notch": {
+    "enabled": true,
+    "shape": "notch",
+    "monitor": "primary",
+    "canvas": {
+      "width": 640,
+      "height": 580
+    },
+    "glass": {
+      "acrylic": true,
+      "refraction": false,
+      "tint": "auto",
+      "blur": true
+    },
+    "hover_peek": true,
+    "click_out_close": true,
+    "hide_fullscreen": true,
+    "language": "it",
+    "demo": false,
+    "launcher": {
+      "enabled": true,
+      "hotkey": "alt+shift+space",
+      "max_results": 8,
+      "include_uwp": true,
+      "show_recents": true
+    },
+    "channel": {
+      "enabled": true,
+      "port": 45999,
+      "token": "",
+      "sounds": true
+    },
+    "agents": {
+      "enabled": true,
+      "stale_minutes": 15,
+      "banner_min_turn_seconds": 10,
+      "claude_hooks": true,
+      "codex_hooks": true,
+      "opencode_plugin": true,
+      "notify_done": true,
+      "notify_waiting": true
+    },
+    "media": {
+      "enabled": true,
+      "lyrics": true,
+      "online_lyrics": true,
+      "visualizer": true,
+      "spectrum_bands": 48
+    },
+    "hud": {
+      "volume": true,
+      "brightness": true,
+      "battery": true,
+      "ttl_ms": 1600
+    },
+    "stats": {
+      "enabled": true,
+      "interval": 2.0,
+      "gpu": true
+    },
+    "shelf": {
+      "enabled": true,
+      "max_items": 24
+    },
+    "inbox": {
+      "max_items": 50,
+      "banners": 5
+    },
+    "calendar": {
+      "enabled": true,
+      "ics_sources": [],
+      "check_seconds": 30
+    },
     "focus_mode": false,
     "proactive": true
   }

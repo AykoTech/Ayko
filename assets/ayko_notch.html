@@ -3,7 +3,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
-<title>AYKO Notch</title>
+<title>AykoNotch</title>
 <link rel="stylesheet" href="notch/css/tokens.css">
 <link rel="stylesheet" href="notch/css/layout.css">
 <link rel="stylesheet" href="notch/css/modules.css">
@@ -11,7 +11,7 @@
 <body>
 
 <!-- Guscio: nessuna logica qui. Il contenuto dinamico è costruito da assets/notch/js/ -->
-<div id="island" data-level="pill" data-state="idle" data-listen="0" data-speak="0" data-focus="0" data-fx="full">
+<div id="island" data-level="pill" data-state="idle" data-listen="0" data-speak="0" data-focus="0" data-fx="full" data-shape="notch" data-acrylic="1">
 
   <!-- Livello pillola: riposo, ascolto, elaborazione, HUD, agente AI, media, risposte brevi (click = apri) -->
   <div id="mini" role="button" tabindex="0" aria-label="Apri AYKO" data-view="idle">
@@ -43,6 +43,14 @@
       <button class="ib" id="btnQuit" type="button" aria-label="Spegni AYKO" title="Spegni AYKO"></button>
       <button class="ib" id="btnClose" type="button" aria-label="Comprimi" title="Comprimi (Esc)"></button>
     </header>
+
+    <!-- Banner del canale visibile a pannello aperto -->
+    <div id="bannerStrip" hidden data-level="active">
+      <span class="bdot"></span>
+      <div class="bmain"><b id="bannerTitle"></b><span id="bannerBody"></span></div>
+      <div id="bannerActions"></div>
+    </div>
+
     <nav id="tabs" role="tablist" aria-label="Sezioni"></nav>
 
     <section class="page" data-page="home">
@@ -57,12 +65,16 @@
         <nav id="chips" aria-label="Strumenti"></nav>
         <div id="tool" hidden></div>
       </div>
-      <div id="hint">Esc comprime · Alt+Spazio apre/chiude · il pannello si chiude quando perde il focus (se non fissato)</div>
+      <div id="hint">Esc comprime · Alt+Shift+Spazio launcher · Ctrl+K comandi</div>
     </section>
     <section class="page" data-page="media"></section>
     <section class="page" data-page="shelf"></section>
     <section class="page" data-page="agents"></section>
     <section class="page" data-page="system"></section>
+    <section class="page" data-page="calendar"></section>
+    <section class="page" data-page="inbox"></section>
+    <section class="page" data-page="settings"></section>
+    <section class="page" data-page="launcher"></section>
     <section class="page" data-page="demo"></section>
   </section>
 </div>
@@ -83,6 +95,10 @@
 <script src="notch/js/modules/agents.js"></script>
 <script src="notch/js/modules/shelf.js"></script>
 <script src="notch/js/modules/system.js"></script>
+<script src="notch/js/modules/inbox.js"></script>
+<script src="notch/js/modules/calendar.js"></script>
+<script src="notch/js/modules/launcher.js"></script>
+<script src="notch/js/modules/settings.js"></script>
 <script src="notch/js/modules/demo.js"></script>
 <script src="notch/js/mock.js"></script>
 <script src="notch/js/bridge.js"></script>

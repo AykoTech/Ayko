@@ -1,13 +1,13 @@
 /* Percorso: assets/notch/js/pill.js
- * N.pill: cosa mostra la pillola a riposo. Una sola sorgente alla volta, per priorità:
+ * Cosa mostra la pillola a riposo. Una sola sorgente alla volta, per priorità:
  * HUD > toast > elaborazione > voce > agente AI attivo > media in riproduzione > riposo. */
 (function(N){'use strict';
 const P=N.pill={toast:null,busy:false};
 let mini,txt,L,R,sig='',tToast=0;
 const {el,icon}=N;
 
-const AGENT_COLOR={thinking:'167,139,250',running:'52,224,161',waiting:'255,176,32'};
-const AGENT_LABEL={thinking:'ragiona',running:'in esecuzione',waiting:'attende approvazione'};
+const AGENT_COLOR={thinking:'167,139,250',running:'52,224,161',waiting:'255,176,32',done:'52,224,161',error:'255,92,122'};
+const AGENT_LABEL={thinking:'ragiona',running:'in esecuzione',waiting:'attende approvazione',done:'completato',error:'errore'};
 
 function hslToRgb(h,s,l){
   s/=100;l/=100;const k=n=>(n+h/30)%12,a=s*Math.min(l,1-l),f=n=>l-a*Math.max(-1,Math.min(k(n)-3,Math.min(9-k(n),1)));
@@ -39,16 +39,30 @@ function ring(a){
   if(a.status==='waiting') r.dataset.pulse='1';
   return r;
 }
-function art(t){const a=el('span',{class:'art'});a.style.setProperty('--h1',t.hue[0]);a.style.setProperty('--h2',t.hue[1]);return a;}
+function art(t){
+  const a=el('span',{class:'art'});
+  a.style.setProperty('--h1',t.hue?t.hue[0]:198);a.style.setProperty('--h2',t.hue?t.hue[1]:286);
+  if(t.art){a.style.backgroundImage='url("'+t.art+'")';a.dataset.img='1';}
+  return a;
+}
 const eq=()=>el('span',{class:'eq','aria-hidden':'true'},[0,1,2,3].map(()=>el('i')));
 const wave=()=>{const w=el('span',{class:'wave','aria-hidden':'true'},[0,1,2,3].map(()=>el('i')));w.style.display='flex';return w;};
 
+function hudIcon(kind,value,extra){
+  if(kind==='volume') return value<=0?'moon':'vol';
+  if(kind==='brightness') return 'sun';
+  if(kind==='battery') return extra&&extra.charging?'bolt':'battery';
+  return 'gauge';
+}
+function hudLabel(kind){
+  return kind==='volume'?'Volume':kind==='brightness'?'Luminosità':kind==='battery'?'Batteria':'Sistema';
+}
 function updateHud(){
   const h=N.state.hud;if(!h) return;
-  const bar=R.querySelector('.hudbar');if(bar) bar.style.setProperty('--v',h.value+'%');
+  const bar=R.querySelector('.hudbar');if(bar) bar.style.setProperty('--v',N.clamp(h.value,0,100)+'%');
   const v=R.querySelector('.hudval');if(v) v.textContent=Math.round(h.value);
   const i=L.querySelector('.ic');
-  if(i){const want=h.kind==='volume'?(h.value<=0?'moon':'vol'):'sun';if(i.dataset.n!==want){L.replaceChildren(mkIcon(want));}}
+  if(i){const want=hudIcon(h.kind,h.value,h.extra);if(i.dataset.n!==want){L.replaceChildren(mkIcon(want));}}
 }
 function mkIcon(n){const i=icon(n);i.dataset.n=n;return i;}
 
@@ -60,17 +74,20 @@ function render(){
   let tint='79,216,255';
   switch(r.k){
     case'hud':{
-      const h=N.state.hud;txt.textContent=h.kind==='volume'?'Volume':'Luminosità';
-      L.append(mkIcon(h.kind==='volume'?'vol':'sun'));
-      const bar=el('span',{class:'hudbar'},el('i'));bar.style.setProperty('--v',h.value+'%');
-      R.append(bar,el('span',{class:'hudval',text:String(Math.round(h.value))}));break;}
+      const h=N.state.hud;txt.textContent=hudLabel(h.kind);
+      L.append(mkIcon(hudIcon(h.kind,h.value,h.extra)));
+      const bar=el('span',{class:'hudbar'},el('i'));bar.style.setProperty('--v',N.clamp(h.value,0,100)+'%');
+      R.append(bar,el('span',{class:'hudval',text:String(Math.round(h.value))}));
+      if(h.kind==='battery'&&h.extra&&h.extra.charging) R.append(el('span',{class:'mini-bolt'},icon('bolt')));
+      if(h.kind==='volume'&&h.extra&&h.extra.muted) tint='255,92,122';
+      break;}
     case'toast':txt.textContent=P.toast.text;L.append(dot());if(P.toast.tone==='error') tint='255,92,122';break;
     case'busy':txt.textContent='Elaborazione…';L.append(dot());tint='255,176,32';break;
     case'voice':txt.textContent=N.state.sys.speaking?'Parlo…':'In ascolto';L.append(dot());R.append(wave());break;
-    case'agent':{const a=r.agent;txt.textContent=a.name+' · '+(a.status==='running'&&a.task?a.task:AGENT_LABEL[a.status]);
+    case'agent':{const a=r.agent;txt.textContent=a.name+' · '+(a.status==='running'&&a.task?a.task:AGENT_LABEL[a.status]||a.status);
       L.append(ring(a));tint=AGENT_COLOR[a.status]||tint;break;}
     case'media':{const t=r.media.track;txt.textContent=t.title+' — '+t.artist;L.append(art(t));
-      const e=eq();R.append(e);tint=hslToRgb(t.hue[0],80,60).join(',');break;}
+      const e=eq();R.append(e);tint=hslToRgb(t.hue?t.hue[0]:198,80,60).join(',');break;}
     default:txt.textContent='AYKO';L.append(dot());
       if(N.state.sys.focus) R.append(el('span',{class:'mini-focus','aria-label':'Modalità focus attiva'},icon('moon')));
   }
