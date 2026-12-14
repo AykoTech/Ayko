@@ -7,6 +7,7 @@ GNU General Public License v3.0
 import sys
 import logging
 import os
+import time
 
 # QtWebEngine può terminare il processo con 0xC000041D durante la creazione
 # di una finestra trasparente su alcuni driver Windows 11. Il rendering
@@ -138,9 +139,20 @@ def main():
         coordinator.start()
         logger.info("Notch visibile=%s, top-level=%d", coordinator._notch.isVisible(),
                     len(app.topLevelWidgets()))
-        exit_code = app.exec()
-        logger.warning("Event loop Qt terminato (codice=%s, closingDown=%s)",
-                       exit_code, app.closingDown())
+        # Qt può restituire da exec() su alcune combinazioni Windows/WebEngine
+        # senza che l'utente abbia richiesto l'uscita. In tal caso non dobbiamo
+        # terminare AYKO: ripristiniamo la notch e rientriamo nel loop.
+        exit_code = 0
+        while not coordinator._quitting and not app.closingDown():
+            logger.info("Ingresso nel loop eventi Qt")
+            exit_code = app.exec()
+            if coordinator._quitting or app.closingDown():
+                break
+            logger.error("Loop Qt terminato senza richiesta di uscita (codice=%s); riavvio", exit_code)
+            coordinator.start()
+            time.sleep(0.25)
+        logger.info("Event loop Qt terminato (codice=%s, closingDown=%s)",
+                    exit_code, app.closingDown())
         sys.exit(exit_code)
     except BaseException:
         logger.exception("Errore fatale durante l'avvio/event loop Qt")
