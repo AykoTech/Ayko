@@ -226,12 +226,21 @@ class NotchWindow(QWidget):
         self._unregister_hotkey()
         if sys.platform != "win32":
             return
+        # RegisterHotKey entra in codice nativo durante showEvent; su alcune
+        # installazioni Windows/Qt può terminare il processo con 0xC000041D.
+        # Il notch resta utilizzabile senza hotkey e la funzione è opt-in.
+        if os.environ.get("AYKO_ENABLE_GLOBAL_HOTKEY", "").strip() != "1":
+            logger.info("Hotkey globale disabilitata per stabilità (opt-in: AYKO_ENABLE_GLOBAL_HOTKEY=1)")
+            return
         parsed = parse_hotkey(self._settings.get("launcher", {}).get("hotkey", "alt+shift+space"))
         if not parsed or not self._settings.get("launcher", {}).get("enabled", True):
             return
         mods, vk = parsed
         try:
             user32 = ctypes.windll.user32
+            user32.RegisterHotKey.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                               ctypes.c_uint, ctypes.c_uint]
+            user32.RegisterHotKey.restype = ctypes.c_int
             if user32.RegisterHotKey(int(self.winId()), HOTKEY_ID, mods | MOD_NOREPEAT, vk):
                 self._hotkey_registered = True
                 logger.info("Hotkey globale registrata: %s", self._settings["launcher"]["hotkey"])
@@ -243,7 +252,10 @@ class NotchWindow(QWidget):
     def _unregister_hotkey(self):
         if sys.platform == "win32" and self._hotkey_registered:
             try:
-                ctypes.windll.user32.UnregisterHotKey(int(self.winId()), HOTKEY_ID)
+                unregister = ctypes.windll.user32.UnregisterHotKey
+                unregister.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                unregister.restype = ctypes.c_int
+                unregister(int(self.winId()), HOTKEY_ID)
             except Exception:
                 pass
             self._hotkey_registered = False
