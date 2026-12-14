@@ -6,6 +6,18 @@ GNU General Public License v3.0
 
 import sys
 import logging
+import os
+
+# QtWebEngine può terminare il processo con 0xC000041D durante la creazione
+# di una finestra trasparente su alcuni driver Windows 11. Il rendering
+# software è il percorso stabile; l'accelerazione resta riattivabile tramite
+# AYKO_ENABLE_GPU=1 per macchine verificate.
+if sys.platform == "win32" and os.environ.get("AYKO_ENABLE_GPU", "").strip() != "1":
+    os.environ.setdefault("QT_OPENGL", "software")
+    os.environ.setdefault(
+        "QTWEBENGINE_CHROMIUM_FLAGS",
+        "--disable-gpu --disable-gpu-compositing",
+    )
 
 from utils.logger import AYKOLogger
 _ayko_logger = AYKOLogger()
