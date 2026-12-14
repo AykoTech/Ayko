@@ -261,10 +261,17 @@ class NotchWindow(QWidget):
             self._hotkey_registered = False
 
     def nativeEvent(self, event_type, message):
-        if sys.platform == "win32":
+        # PyQt invoca nativeEvent anche durante la creazione della finestra.
+        # Dereferenziare il puntatore MSG quando la hotkey è disabilitata è
+        # inutile e su alcune build Windows può causare 0xC000041D.
+        if (sys.platform == "win32"
+                and os.environ.get("AYKO_ENABLE_GLOBAL_HOTKEY", "").strip() == "1"):
             try:
                 from ctypes import wintypes
-                msg = wintypes.MSG.from_address(int(message))
+                address = int(message)
+                if not address:
+                    return super().nativeEvent(event_type, message)
+                msg = ctypes.cast(address, ctypes.POINTER(wintypes.MSG)).contents
                 if msg.message == WM_HOTKEY and int(msg.wParam) == HOTKEY_ID:
                     self._on_hotkey()
                     return True, 0
