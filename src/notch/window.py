@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import Optional
@@ -272,8 +273,13 @@ class NotchWindow(QWidget):
         # Durante __init__ la QWidget non possiede ancora un HWND valido.
         # Chiamare winId()/SetWindowCompositionAttribute in quella fase può
         # causare un'access violation su Windows 11. showEvent viene eseguito
-        # dopo la creazione della finestra nativa.
+        # dopo la creazione della finestra nativa. L'API Acrylic è comunque
+        # non documentata e può terminare il processo senza traceback: resta
+        # quindi opt-in esplicito tramite AYKO_ENABLE_ACRYLIC=1.
         if sys.platform != "win32" or not self.isVisible() or not self.testAttribute(Qt.WidgetAttribute.WA_WState_Created):
+            return
+        if os.environ.get("AYKO_ENABLE_ACRYLIC", "").strip() != "1":
+            logger.info("Acrylic Win32 disabilitato per stabilità (opt-in: AYKO_ENABLE_ACRYLIC=1)")
             return
         glass = self._settings.get("glass", {})
         set_acrylic(int(self.winId()), bool(glass.get("acrylic", True)))
@@ -295,9 +301,16 @@ class NotchWindow(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self._reposition()
-        self._apply_acrylic()
-        if not self._hotkey_registered:
-            self._register_hotkey()
+        try:
+            self._apply_acrylic()
+        except Exception:
+            logger.exception("Acrylic Win32 non applicato; continuo senza effetto vetro")
+        try:
+            if not self._hotkey_registered:
+                self._register_hotkey()
+        except Exception:
+            logger.exception("Hotkey globale non registrata; continuo senza hotkey")
+        logger.info("Finestra notch mostrata")
 
     def event(self, event):
         if event.type() == QEvent.Type.WindowDeactivate:
